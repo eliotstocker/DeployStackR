@@ -1,38 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" fill="none">
-  <rect width="100" height="100" rx="22" fill="#4f46e5" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <linearGradient id="dolphinGrad" x1="85%" y1="15%" x2="15%" y2="85%">
-      <stop offset="0%" stop-color="#f8fafc" />
-      <stop offset="100%" stop-color="#94a3b8" />
+    <linearGradient id="deployGrad" gradientUnits="userSpaceOnUse" x1="64" y1="256" x2="448" y2="256">
+      <stop offset="0%" stop-color="#a855f7" />
+      <stop offset="50%" stop-color="#d946ef" />
+      <stop offset="100%" stop-color="#f43f5e" />
     </linearGradient>
-    <linearGradient id="dolphinGradLight" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
-      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0.65" />
+    <linearGradient id="deployGradLight" gradientUnits="userSpaceOnUse" x1="64" y1="300" x2="448" y2="420">
+      <stop offset="0%" stop-color="#d8b4fe" />
+      <stop offset="50%" stop-color="#f0abfc" />
+      <stop offset="100%" stop-color="#fda4af" />
     </linearGradient>
   </defs>
 
   <!-- Falcate Dorsal Fin -->
-  <path d="M 44 28 C 42 16 37 7 30 5 C 27 13 26 23 28 34 Z" 
-        fill="url(#dolphinGrad)" />
+  <path d="M 201.2 190.4 C 191.4 131.6 166.9 87.5 132.6 77.7 C 117.9 116.9 113.0 165.9 122.8 219.8 Z" fill="url(#deployGrad)" />
 
-  <!-- Upper Body / Dark Dorsal Cape (Melon, Snout Top, Back) -->
-  <path d="M 16 62 
-           C 19 44 32 28 54 27 
-           C 68 26 77 34 81 40 
-           C 84 42.5 89 45 94 47.5 
-           C 95 48.5 94 50 92 51 
-           C 86 52.5 78 54 70 54.5 
-           C 54 55.5 38 56 16 62 Z" 
-        fill="url(#dolphinGrad)" />
+  <!-- Upper Body / Dorsal Cape -->
+  <path d="M 64.0 356.9 C 78.7 268.8 142.4 190.4 250.1 185.5 C 318.7 180.6 362.8 219.8 382.4 249.2 C 397.1 261.4 421.6 273.7 446.1 285.9 C 451.0 290.8 446.1 298.2 436.3 303.1 C 406.9 310.4 367.7 317.7 328.5 320.2 C 250.1 325.1 171.8 327.5 64.0 356.9 Z" fill="url(#deployGrad)" />
 
-  <!-- Lighter Countershaded Underbelly & Pectoral Flipper -->
-  <path d="M 16 62 
-           C 38 56 54 55.5 70 54.5 
-           C 78 54 86 52.5 92 51 
-           C 90 53.5 84 55.5 78 57 
-           C 71 59.5 63 65 58 75 
-           C 56 79 53 79 54 73 
-           C 55 66 52 64 45 66 
-           C 34 69 24 68 16 62 Z" 
-        fill="url(#dolphinGradLight)" />
+  <!-- Countershaded Underbelly & Pectoral Flipper -->
+  <path d="M 64.0 356.9 C 171.8 327.5 250.1 325.1 328.5 320.2 C 367.7 317.7 406.9 310.4 436.3 303.1 C 426.5 315.3 397.1 325.1 367.7 332.4 C 333.4 344.7 294.2 371.6 269.7 420.6 C 259.9 440.2 245.2 440.2 250.1 410.8 C 255.0 376.5 240.3 366.7 206.1 376.5 C 152.2 391.2 103.2 386.3 64.0 356.9 Z" fill="url(#deployGradLight)" />
 </svg>

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="site/assets/logo.svg" alt="DeployStackr logo" width="112" />
+</p>
+
 # DeployStackr
 
 **ArgoCD is for Kubernetes. DeployStackr is for Humans.**

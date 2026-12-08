@@ -4,7 +4,8 @@
   "description": "ArgoCD is for Kubernetes. DeployStackr is for humans. The lightweight GitOps promotion dashboard that kills the 6-tab release ritual.",
   "url": "https://deploystac.kr",
   "github": "https://github.com/eliotstocker/deploystackr",
-  "favicon": "🐬",
+  "favicon": "assets/favicon.svg",
+  "logo": "assets/logo.svg",
   "theme": {
     "mode": "dark",
     "gradientFrom": "#a855f7",
