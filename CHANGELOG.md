@@ -1,3 +1,10 @@
+# [1.6.0](https://github.com/eliotstocker/deploystackr/compare/v1.5.1...v1.6.0) (2026-12-15)
+
+
+### Features
+
+* add version caching, OCI timestamps, and optimistic rollout status updates ([#5](https://github.com/eliotstocker/deploystackr/issues/5)) ([0a9bccd](https://github.com/eliotstocker/deploystackr/commit/0a9bccdfa7ba452dc989c0446f46d7ba0b792b78))
+
 ## [1.5.1](https://github.com/eliotstocker/deploystackr/compare/v1.5.0...v1.5.1) (2026-12-15)
 
 
