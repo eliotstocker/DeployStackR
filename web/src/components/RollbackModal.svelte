@@ -157,6 +157,30 @@
         user: user?.name || "DeployStackr User",
       });
       result = res;
+      if (res.mode === "pull_request" && service.environments?.[envName]) {
+        service.environments[envName].pending_pr = {
+          service: service.service,
+          environment: envName,
+          target_version: confirmingEvent.version,
+          branch: res.branch,
+          pr_number: res.pr_number,
+          pr_url: res.pr_url,
+          user: user?.name || "DeployStackr User",
+          created_at: new Date().toISOString(),
+        };
+      } else if (res.mode === "direct" && service.environments?.[envName]) {
+        const prevVersion = service.environments[envName].active_version;
+        const desired = service.environments[envName].cluster_status?.desired_replicas || 1;
+        service.environments[envName].active_version = confirmingEvent.version;
+        service.environments[envName].cluster_status = {
+          status: "pending",
+          ready_replicas: 0,
+          updated_replicas: 0,
+          desired_replicas: desired,
+          current_version: prevVersion,
+          message: "Waiting for GitOps rollout to start...",
+        };
+      }
       onSuccess();
     } catch (err: any) {
       error = err.message || "Rollback failed";

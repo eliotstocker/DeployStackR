@@ -75,3 +75,30 @@ func TestMemoryStore_ClearPendingPRByNumberAndBranch(t *testing.T) {
 		t.Errorf("expected svc-b PR to be cleared")
 	}
 }
+
+func TestMemoryStore_RecordActiveEvent(t *testing.T) {
+	s := NewMemoryStore()
+	s.SetEvents("svc-a", "prod", []DeploymentEvent{
+		{Service: "svc-a", Environment: "prod", Version: "v1.0.0", IsActive: true},
+	})
+
+	s.RecordActiveEvent("svc-a", "prod", DeploymentEvent{
+		Service:     "svc-a",
+		Environment: "prod",
+		Version:     "v1.1.0",
+		CommitSHA:   "abc123",
+	})
+
+	active := s.GetActiveEvent("svc-a", "prod")
+	if active == nil || active.Version != "v1.1.0" || !active.IsActive {
+		t.Fatalf("expected active event v1.1.0, got %+v", active)
+	}
+
+	hist := s.GetEnvironmentHistory("svc-a", "prod")
+	if len(hist) != 2 {
+		t.Fatalf("expected 2 history events, got %d", len(hist))
+	}
+	if hist[1].IsActive || hist[1].RetiredAt == nil {
+		t.Errorf("expected previous active event to be retired, got %+v", hist[1])
+	}
+}

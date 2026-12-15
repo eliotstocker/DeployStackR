@@ -113,7 +113,7 @@ func (p *GitHubReleasesProvider) GetVersions(ctx context.Context) ([]VersionInfo
 	repo = strings.TrimPrefix(repo, "github.com/")
 	repo = strings.TrimSuffix(repo, ".git")
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/releases", repo)
+	url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=100", repo)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
@@ -174,11 +174,9 @@ type ociTagsResponse struct {
 	Tags []string `json:"tags"`
 }
 
-func (p *OCIProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
-	// Parse repo host and image path e.g. "ghcr.io/org/billing-service"
-	repo := p.cfg.Repository
-	host := "registry-1.docker.io"
-	path := repo
+func parseOCIRepo(repo string) (scheme, host, path string) {
+	host = "registry-1.docker.io"
+	path = repo
 
 	parts := strings.SplitN(repo, "/", 2)
 	if len(parts) == 2 && (strings.Contains(parts[0], ".") || strings.Contains(parts[0], ":")) {
@@ -188,29 +186,35 @@ func (p *OCIProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
 		path = "library/" + repo
 	}
 
-	scheme := "https"
+	scheme = "https"
 	if strings.HasPrefix(host, "127.0.0.1") || strings.HasPrefix(host, "localhost") {
 		scheme = "http"
 	}
+	return scheme, host, path
+}
 
-	url := fmt.Sprintf("%s://%s/v2/%s/tags/list", scheme, host, path)
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+func doOCIRequest(ctx context.Context, client *http.Client, method, reqURL, host, path, accept string, cachedAuth *string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, nil)
 	if err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, err
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-
-	_, _, authHeader, hasAuth := config.GetRegistryAuth(host)
-	effectiveAuthHeader := ""
-	if hasAuth && authHeader != "" {
-		effectiveAuthHeader = authHeader
-		req.Header.Set("Authorization", effectiveAuthHeader)
+	_, _, configAuth, hasConfigAuth := config.GetRegistryAuth(host)
+	auth := *cachedAuth
+	if auth == "" && hasConfigAuth && configAuth != "" {
+		auth = configAuth
+		*cachedAuth = auth
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, err
 	}
 
 	//handle OCI registry token authentication challenge (e.g. Docker Hub, GHCR, private registries)
@@ -220,18 +224,32 @@ func (p *OCIProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
 
 		realm, service, scope := parseBearerChallenge(authHdr, fmt.Sprintf("repository:%s:pull", path))
 		if realm != "" {
-			if token := fetchRegistryToken(ctx, client, realm, service, scope, authHeader); token != "" {
-				effectiveAuthHeader = "Bearer " + token
-				retryReq, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-				if err == nil {
-					retryReq.Header.Set("Authorization", effectiveAuthHeader)
-					resp, err = client.Do(retryReq)
-					if err != nil {
-						return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
-					}
+			if token := fetchRegistryToken(ctx, client, realm, service, scope, configAuth); token != "" {
+				*cachedAuth = "Bearer " + token
+				retryReq, err := http.NewRequestWithContext(ctx, method, reqURL, nil)
+				if err != nil {
+					return nil, err
 				}
+				if accept != "" {
+					retryReq.Header.Set("Accept", accept)
+				}
+				retryReq.Header.Set("Authorization", *cachedAuth)
+				return client.Do(retryReq)
 			}
 		}
+	}
+	return resp, nil
+}
+
+func (p *OCIProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
+	scheme, host, path := parseOCIRepo(p.cfg.Repository)
+	url := fmt.Sprintf("%s://%s/v2/%s/tags/list", scheme, host, path)
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	effectiveAuthHeader := ""
+	resp, err := doOCIRequest(ctx, client, "GET", url, host, path, "", &effectiveAuthHeader)
+	if err != nil {
+		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
 	}
 
 	defer resp.Body.Close()
@@ -321,6 +339,139 @@ func fetchOCITagDigest(ctx context.Context, client *http.Client, scheme, host, p
 		return ""
 	}
 	return strings.TrimSpace(resp.Header.Get("Docker-Content-Digest"))
+}
+
+// PopulateOCICreatedTimes fills ReleasedAt from OCI manifest annotations or image config
+// created timestamps for any versions still missing ReleasedAt.
+func PopulateOCICreatedTimes(ctx context.Context, cfg config.SourceConfig, versions []VersionInfo) {
+	if cfg.Type != "oci" || len(versions) == 0 {
+		return
+	}
+
+	var indices []int
+	for i := range versions {
+		if versions[i].ReleasedAt == nil {
+			indices = append(indices, i)
+		}
+	}
+	if len(indices) == 0 {
+		return
+	}
+
+	scheme, host, path := parseOCIRepo(cfg.Repository)
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	const maxWorkers = 8
+	workers := len(indices)
+	if workers > maxWorkers {
+		workers = maxWorkers
+	}
+
+	jobs := make(chan int, len(indices))
+	for _, idx := range indices {
+		jobs <- idx
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			auth := ""
+			for idx := range jobs {
+				ref := versions[idx].Digest
+				if ref == "" {
+					ref = cfg.TrimPrefix + versions[idx].Version
+				}
+				if ts := fetchOCICreatedTime(ctx, client, scheme, host, path, ref, &auth); ts != nil {
+					versions[idx].ReleasedAt = ts
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+type ociManifestPayload struct {
+	Annotations map[string]string `json:"annotations"`
+	Config      struct {
+		Digest string `json:"digest"`
+	} `json:"config"`
+	Manifests []struct {
+		Digest string `json:"digest"`
+	} `json:"manifests"`
+}
+
+func fetchOCICreatedTime(ctx context.Context, client *http.Client, scheme, host, path, ref string, auth *string) *time.Time {
+	manifestURL := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, path, url.PathEscape(ref))
+	resp, err := doOCIRequest(ctx, client, "GET", manifestURL, host, path, ociManifestAcceptHeader, auth)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+
+	var lastMod *time.Time
+	if lm := strings.TrimSpace(resp.Header.Get("Last-Modified")); lm != "" {
+		if t, err := http.ParseTime(lm); err == nil {
+			lastMod = &t
+		}
+	}
+
+	var manifest ociManifestPayload
+	if err := json.NewDecoder(resp.Body).Decode(&manifest); err != nil {
+		return lastMod
+	}
+
+	if createdStr := manifest.Annotations["org.opencontainers.image.created"]; createdStr != "" {
+		if t, err := time.Parse(time.RFC3339Nano, createdStr); err == nil {
+			return &t
+		}
+	}
+
+	//resolve multi-arch manifest list / OCI index to its first child manifest
+	configDigest := manifest.Config.Digest
+	if configDigest == "" && len(manifest.Manifests) > 0 && manifest.Manifests[0].Digest != "" {
+		childURL := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, path, url.PathEscape(manifest.Manifests[0].Digest))
+		childResp, err := doOCIRequest(ctx, client, "GET", childURL, host, path, ociManifestAcceptHeader, auth)
+		if err == nil {
+			defer childResp.Body.Close()
+			if childResp.StatusCode == http.StatusOK {
+				var child ociManifestPayload
+				if err := json.NewDecoder(childResp.Body).Decode(&child); err == nil {
+					if createdStr := child.Annotations["org.opencontainers.image.created"]; createdStr != "" {
+						if t, err := time.Parse(time.RFC3339Nano, createdStr); err == nil {
+							return &t
+						}
+					}
+					configDigest = child.Config.Digest
+				}
+			}
+		}
+	}
+
+	if configDigest != "" {
+		blobURL := fmt.Sprintf("%s://%s/v2/%s/blobs/%s", scheme, host, path, url.PathEscape(configDigest))
+		blobResp, err := doOCIRequest(ctx, client, "GET", blobURL, host, path, "", auth)
+		if err == nil {
+			defer blobResp.Body.Close()
+			if blobResp.StatusCode == http.StatusOK {
+				var cfg struct {
+					Created string `json:"created"`
+				}
+				if err := json.NewDecoder(blobResp.Body).Decode(&cfg); err == nil && cfg.Created != "" {
+					if t, err := time.Parse(time.RFC3339Nano, cfg.Created); err == nil {
+						return &t
+					}
+				}
+			}
+		}
+	}
+
+	return lastMod
 }
 
 func parseBearerChallenge(header, defaultScope string) (realm, service, scope string) {

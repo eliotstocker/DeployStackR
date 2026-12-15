@@ -75,9 +75,10 @@ export async function fetchServices(): Promise<ServiceResponse[]> {
   return res.json();
 }
 
-export async function fetchVersions(service: string): Promise<VersionInfo[]> {
+export async function fetchVersions(service: string, refresh = false): Promise<VersionInfo[]> {
   if(IS_DEMO) return demoFetchVersions(service);
-  const res = await fetch(`${API_BASE}/services/${encodeURIComponent(service)}/versions`, { credentials: 'include' });
+  const qs = refresh ? '?refresh=true' : '';
+  const res = await fetch(`${API_BASE}/services/${encodeURIComponent(service)}/versions${qs}`, { credentials: 'include' });
   if (!res.ok) throw new Error(`Failed to fetch versions for ${service}: ${res.statusText}`);
   return res.json();
 }

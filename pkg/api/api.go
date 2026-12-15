@@ -44,8 +44,17 @@ type Server struct {
 	releasePRsMu         sync.Mutex
 	releasePRsCache      map[string]map[string][]int
 	contextVersionsMu    sync.Mutex
-	contextVersionsCache map[string][]provider.VersionInfo
+	contextVersionsCache map[string]cachedVersionsEntry
+	serviceVersionsMu    sync.Mutex
+	serviceVersionsCache map[string]cachedVersionsEntry
 }
+
+type cachedVersionsEntry struct {
+	versions  []provider.VersionInfo
+	fetchedAt time.Time
+}
+
+const versionsCacheTTL = 5 * time.Minute
 
 // NewServer initializes the API server with all subsystems.
 func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, dep *deployer.Manager, distFS fs.FS) *Server {
@@ -60,7 +69,8 @@ func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, d
 		authMgr:              auth.NewAuthManager(cfg.Auth),
 		mux:                  http.NewServeMux(),
 		releasePRsCache:      make(map[string]map[string][]int),
-		contextVersionsCache: make(map[string][]provider.VersionInfo),
+		contextVersionsCache: make(map[string]cachedVersionsEntry),
+		serviceVersionsCache: make(map[string]cachedVersionsEntry),
 	}
 	srv.mcpServer = mcp.NewServer(mcp.Deps{
 		Config:         cfg,
@@ -1024,6 +1034,17 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 		return
 	}
 
+	forceRefresh := r.URL.Query().Get("refresh") == "true"
+	if !forceRefresh {
+		s.serviceVersionsMu.Lock()
+		cached, ok := s.serviceVersionsCache[serviceName]
+		s.serviceVersionsMu.Unlock()
+		if ok && time.Since(cached.fetchedAt) < versionsCacheTTL {
+			writeJSON(w, http.StatusOK, cached.versions)
+			return
+		}
+	}
+
 	prov := provider.NewProvider(svcCfg.Source)
 	versions, err := prov.GetVersions(r.Context())
 	if err != nil {
@@ -1034,18 +1055,29 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 	if versions == nil {
 		versions = []provider.VersionInfo{}
 	} else if len(versions) > 0 {
-		s.enrichVersionsFromContext(r.Context(), versions, svcCfg)
+		s.enrichVersionsFromContext(r.Context(), versions, svcCfg, forceRefresh)
 		versions = provider.DeduplicateVersionsByDigest(versions)
+		if strings.TrimSpace(svcCfg.Context.Repo) == "" {
+			provider.PopulateOCICreatedTimes(r.Context(), svcCfg.Source, versions)
+		}
 		verStrs := make([]string, 0, len(versions))
 		for _, v := range versions {
 			verStrs = append(verStrs, v.Version)
 		}
 		s.store.SetVersions(serviceName, verStrs)
 	}
+
+	s.serviceVersionsMu.Lock()
+	s.serviceVersionsCache[serviceName] = cachedVersionsEntry{
+		versions:  versions,
+		fetchedAt: time.Now(),
+	}
+	s.serviceVersionsMu.Unlock()
+
 	writeJSON(w, http.StatusOK, versions)
 }
 
-func (s *Server) enrichVersionsFromContext(ctx context.Context, versions []provider.VersionInfo, svcCfg *config.ServiceConfig) {
+func (s *Server) enrichVersionsFromContext(ctx context.Context, versions []provider.VersionInfo, svcCfg *config.ServiceConfig, forceRefresh bool) {
 	if svcCfg == nil || strings.TrimSpace(svcCfg.Context.Repo) == "" {
 		return
 	}
@@ -1053,11 +1085,14 @@ func (s *Server) enrichVersionsFromContext(ctx context.Context, versions []provi
 	contextRepo := strings.TrimSpace(svcCfg.Context.Repo)
 	tagPrefix := svcCfg.Context.GetTagPrefix()
 
+	var ctxVersions []provider.VersionInfo
 	s.contextVersionsMu.Lock()
-	ctxVersions, found := s.contextVersionsCache[contextRepo]
+	entry, found := s.contextVersionsCache[contextRepo]
 	s.contextVersionsMu.Unlock()
 
-	if !found {
+	if found && !forceRefresh && time.Since(entry.fetchedAt) < versionsCacheTTL {
+		ctxVersions = entry.versions
+	} else {
 		//query releases from github if context is a github repository
 		if !strings.Contains(contextRepo, "gitlab") {
 			ctxProv := provider.NewProvider(config.SourceConfig{
@@ -1069,8 +1104,14 @@ func (s *Server) enrichVersionsFromContext(ctx context.Context, versions []provi
 			if err == nil && len(fetched) > 0 {
 				ctxVersions = fetched
 				s.contextVersionsMu.Lock()
-				s.contextVersionsCache[contextRepo] = ctxVersions
+				s.contextVersionsCache[contextRepo] = cachedVersionsEntry{
+					versions:  ctxVersions,
+					fetchedAt: time.Now(),
+				}
 				s.contextVersionsMu.Unlock()
+			} else if found {
+				//fall back to stale cache if upstream fails
+				ctxVersions = entry.versions
 			}
 		}
 	}
@@ -1132,7 +1173,7 @@ func (s *Server) handleReleasePRs(w http.ResponseWriter, r *http.Request, servic
 		return
 	}
 	if len(versions) > 0 {
-		s.enrichVersionsFromContext(r.Context(), versions, svcCfg)
+		s.enrichVersionsFromContext(r.Context(), versions, svcCfg, false)
 		versions = provider.DeduplicateVersionsByDigest(versions)
 	}
 
