@@ -34,7 +34,13 @@ type DiffEntry struct {
 	AuthorEmail string    `json:"author_email"`
 	Timestamp   time.Time `json:"timestamp"`
 	Subject     string    `json:"subject"`
+	Message     string    `json:"message,omitempty"`
 	PRNumber    int       `json:"pr_number,omitempty"`
+}
+
+type VersionDiffOptions struct {
+	TagPrefix           string
+	IncludeFullMessages bool
 }
 
 // ChangelogDiff represents the comparison between two releases/tags.
@@ -499,10 +505,19 @@ func GetVersionDiff(ctx context.Context, repoDir, fromRef, toRef string, tagPref
 	if len(tagPrefix) > 0 {
 		pfx = tagPrefix[0]
 	}
-	resolvedFrom := resolveGitRef(ctx, repoDir, fromRef, pfx)
-	resolvedTo := resolveGitRef(ctx, repoDir, toRef, pfx)
+	return GetVersionDiffWithOptions(ctx, repoDir, fromRef, toRef, VersionDiffOptions{
+		TagPrefix: pfx,
+	})
+}
 
-	format := "%H%x09%an%x09%ae%x09%aI%x09%s"
+func GetVersionDiffWithOptions(ctx context.Context, repoDir, fromRef, toRef string, opts VersionDiffOptions) (*ChangelogDiff, error) {
+	resolvedFrom := resolveGitRef(ctx, repoDir, fromRef, opts.TagPrefix)
+	resolvedTo := resolveGitRef(ctx, repoDir, toRef, opts.TagPrefix)
+
+	format := "%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e"
+	if opts.IncludeFullMessages {
+		format = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%B%x1e"
+	}
 
 	// Check if this is a rollback / reverse diff (target toRef is older than fromRef).
 	isRollback := false
@@ -540,13 +555,13 @@ func GetVersionDiff(ctx context.Context, repoDir, fromRef, toRef string, tagPref
 	}
 
 	var commits []DiffEntry
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	records := strings.Split(string(out), "\x1e")
+	for _, record := range records {
+		record = strings.TrimLeft(record, "\r\n")
+		if record == "" {
 			continue
 		}
-		parts := strings.Split(line, "\t")
+		parts := strings.Split(record, "\x1f")
 		if len(parts) < 5 {
 			continue
 		}
@@ -554,13 +569,22 @@ func GetVersionDiff(ctx context.Context, repoDir, fromRef, toRef string, tagPref
 		if IsReleaseCommit(parts[4]) {
 			continue
 		}
+		prNum := ExtractPRNumber(parts[4])
+		message := ""
+		if opts.IncludeFullMessages && len(parts) >= 6 {
+			message = strings.TrimSpace(parts[5])
+			if prNum == 0 {
+				prNum = ExtractPRNumber(message)
+			}
+		}
 		commits = append(commits, DiffEntry{
 			SHA:         parts[0],
 			AuthorName:  parts[1],
 			AuthorEmail: parts[2],
 			Timestamp:   ts,
 			Subject:     parts[4],
-			PRNumber:    ExtractPRNumber(parts[4]),
+			Message:     message,
+			PRNumber:    prNum,
 		})
 	}
 
