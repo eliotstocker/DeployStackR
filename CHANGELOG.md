@@ -1,3 +1,10 @@
+## [1.5.1](https://github.com/eliotstocker/deploystackr/compare/v1.5.0...v1.5.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **test:** use main branch in indexer test and drain background reindex on cleanup ([c5f37c9](https://github.com/eliotstocker/deploystackr/commit/c5f37c9c94b4e5fd270afa521646d8fe90be1906))
+
 # [1.5.0](https://github.com/eliotstocker/deploystackr/compare/v1.4.2...v1.5.0) (2026-12-15)
 
 
