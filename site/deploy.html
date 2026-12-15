@@ -341,8 +341,37 @@ persistence:
 
 <section id="binary">
 <h2>Run as a Standalone Binary</h2>
-<p>DeployStackr compiles into a single Go binary with the web UI embedded via <code>go:embed</code> and requires no Docker or external database. On the host machine, ensure <code>git</code> is available on <code>PATH</code> (plus <code>openssh-client</code> for <code>git@</code> SSH remotes and <code>gpg</code> if commit signing is enabled).</p>
-<p>Prebuilt OS binaries are not currently published on GitHub Releases, so build from source with <strong>Node 20+</strong> and <strong>Go 1.22+</strong>:</p>
+<p>DeployStackr compiles into a single binary with the web UI embedded and requires no Docker or external database. Download prebuilt archives for <strong>macOS, Linux, and Windows</strong> (<code>amd64</code> and <code>arm64</code>) from the <strong><a href="https://github.com/eliotstocker/deploystackr/releases/latest">latest GitHub Release</a></strong>, or build from source. On the host machine, ensure <code>git</code> is available on <code>PATH</code> (plus <code>openssh-client</code> for <code>git@</code> SSH remotes and <code>gpg</code> if commit signing is enabled).</p>
+<div class="tabs">
+  <nav aria-label="Standalone binary installation">
+    <ul class="tabs__list" role="tablist" focusgroup="tablist nomemory">
+      <li class="tabs__item active" role="presentation">
+        <button type="button" class="tabs__btn" role="tab" aria-selected="true" aria-controls="binary-download" id="tab-binary-download" tabindex="0" focusgroupstart onclick="selectTab(this)">Download Release</button>
+      </li>
+      <li class="tabs__item" role="presentation">
+        <button type="button" class="tabs__btn" role="tab" aria-selected="false" aria-controls="binary-source" id="tab-binary-source" tabindex="-1" onclick="selectTab(this)">Build from Source</button>
+      </li>
+    </ul>
+  </nav>
+  <div class="tabs__panel" id="binary-download" role="tabpanel" aria-labelledby="tab-binary-download" tabindex="0">
+<p>Grab the <code>.tar.gz</code> (Linux / macOS) or <code>.zip</code> (Windows) archive matching your OS and architecture—plus <code>checksums.txt</code>—from the <strong><a href="https://github.com/eliotstocker/deploystackr/releases/latest">Download latest release</a></strong> page on GitHub:</p>
+<div class="code-card">
+  <div class="code-card__header">
+    <span class="code-card__title">Linux / macOS quick install</span>
+    <button type="button" class="code-card__copy" onclick="copyCodeCard(this)">Copy</button>
+  </div>
+  <pre><code class="language-bash"># Example for Linux amd64 (swap darwin/arm64 or windows_amd64.zip as needed)
+VERSION=&quot;1.5.0&quot;
+OS=&quot;linux&quot;
+ARCH=&quot;amd64&quot;
+
+curl -fsSLO &quot;https://github.com/eliotstocker/deploystackr/releases/download/v${VERSION}/deploystackr_${VERSION}_${OS}_${ARCH}.tar.gz&quot;
+tar -xzf &quot;deploystackr_${VERSION}_${OS}_${ARCH}.tar.gz&quot;
+sudo install -m 0755 deploystackr /usr/local/bin/deploystackr</code></pre>
+</div>
+  </div>
+  <div class="tabs__panel" id="binary-source" role="tabpanel" aria-labelledby="tab-binary-source" hidden="until-found">
+<p>Build the embedded web UI and Go binary with <strong>Node 20+</strong> and <strong>Go 1.22+</strong> (or run <code>make build-release</code> to cross-compile archives for all OS/architecture targets into <code>dist/</code>):</p>
 <div class="code-card">
   <div class="code-card__header">
     <span class="code-card__title">Build from source</span>
@@ -354,6 +383,8 @@ cd deploystackr
 npm --prefix web ci &amp;&amp; npm --prefix web run build
 CGO_ENABLED=0 go build -trimpath -ldflags=&quot;-s -w&quot; -o deploystackr ./cmd/server
 sudo install -m 0755 deploystackr /usr/local/bin/deploystackr</code></pre>
+</div>
+  </div>
 </div>
 <div class="columns-grid">
 <div class="code-card">

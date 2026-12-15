@@ -261,9 +261,27 @@ docker run -p 8080:8080 \
 
 ## Run as a Standalone Binary {#binary}
 
-DeployStackr compiles into a single Go binary with the web UI embedded via `go:embed` and requires no Docker or external database. On the host machine, ensure `git` is available on `PATH` (plus `openssh-client` for `git@` SSH remotes and `gpg` if commit signing is enabled).
+DeployStackr compiles into a single binary with the web UI embedded and requires no Docker or external database. Download prebuilt archives for **macOS, Linux, and Windows** (`amd64` and `arm64`) from the **[latest GitHub Release](https://github.com/eliotstocker/deploystackr/releases/latest)**, or build from source. On the host machine, ensure `git` is available on `PATH` (plus `openssh-client` for `git@` SSH remotes and `gpg` if commit signing is enabled).
 
-Prebuilt OS binaries are not currently published on GitHub Releases, so build from source with **Node 20+** and **Go 1.22+**:
+:::tabs Standalone binary installation
+### Download Release {#binary-download}
+
+Grab the `.tar.gz` (Linux / macOS) or `.zip` (Windows) archive matching your OS and architecture—plus `checksums.txt`—from the **[Download latest release](https://github.com/eliotstocker/deploystackr/releases/latest)** page on GitHub:
+
+```bash Linux / macOS quick install
+# Example for Linux amd64 (swap darwin/arm64 or windows_amd64.zip as needed)
+VERSION="1.5.0"
+OS="linux"
+ARCH="amd64"
+
+curl -fsSLO "https://github.com/eliotstocker/deploystackr/releases/download/v${VERSION}/deploystackr_${VERSION}_${OS}_${ARCH}.tar.gz"
+tar -xzf "deploystackr_${VERSION}_${OS}_${ARCH}.tar.gz"
+sudo install -m 0755 deploystackr /usr/local/bin/deploystackr
+```
+
+### Build from Source {#binary-source}
+
+Build the embedded web UI and Go binary with **Node 20+** and **Go 1.22+** (or run `make build-release` to cross-compile archives for all OS/architecture targets into `dist/`):
 
 ```bash Build from source
 git clone https://github.com/eliotstocker/deploystackr.git
@@ -273,6 +291,7 @@ npm --prefix web ci && npm --prefix web run build
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o deploystackr ./cmd/server
 sudo install -m 0755 deploystackr /usr/local/bin/deploystackr
 ```
+:::
 
 :::columns
 ```bash Run directly
