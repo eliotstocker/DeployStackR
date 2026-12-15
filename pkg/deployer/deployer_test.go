@@ -121,3 +121,38 @@ worker:
 		t.Fatalf("expected all filter matches updated to v1.3.0, got %+v", vals)
 	}
 }
+
+func TestMutateTargetFile_HCLMultiPath(t *testing.T) {
+	origTF := `variable "api_version" {
+  default = "v1.0.0"
+}
+
+resource "aws_lambda_function" "api" {
+  function_name = "api"
+  package_type  = "Image"
+  image_uri     = "123456789012.dkr.ecr.us-east-1.amazonaws.com/api:v1.0.0"
+}
+`
+	target := config.TargetConfig{
+		File: "main.tf",
+		Paths: []string{
+			"$.resource.aws_lambda_function.api.image_uri",
+			"$.variable.api_version.default",
+		},
+	}
+
+	mutated, oldPrimary, err := mutateTargetFile([]byte(origTF), target, "v1.4.0")
+	if err != nil {
+		t.Fatalf("mutateTargetFile HCL failed: %v", err)
+	}
+	if oldPrimary != "123456789012.dkr.ecr.us-east-1.amazonaws.com/api:v1.0.0" {
+		t.Errorf("unexpected oldPrimary: %q", oldPrimary)
+	}
+	out := string(mutated)
+	if !strings.Contains(out, `image_uri     = "123456789012.dkr.ecr.us-east-1.amazonaws.com/api:v1.4.0"`) {
+		t.Errorf("expected ECR image_uri tag updated, got:\n%s", out)
+	}
+	if !strings.Contains(out, `default = "v1.4.0"`) {
+		t.Errorf("expected variable default updated to v1.4.0, got:\n%s", out)
+	}
+}

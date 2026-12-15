@@ -209,3 +209,96 @@ worker:
 		t.Fatalf("expected mismatch cleared after alignment, got %+v", got)
 	}
 }
+
+func TestIndexerHCLMultiTargetAlignment(t *testing.T) {
+	gitopsDir := t.TempDir()
+	runCmd := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = gitopsDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s (%v)", args, string(out), err)
+		}
+	}
+
+	runCmd("init", "-b", "main")
+	runCmd("config", "user.name", "Tester")
+	runCmd("config", "user.email", "test@example.com")
+
+	tf1 := `variable "api_version" {
+  default = "v1.2.0"
+}
+
+resource "aws_lambda_function" "api" {
+  image_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/api:v1.0.0"
+}
+`
+	if err := os.WriteFile(filepath.Join(gitopsDir, "main.tf"), []byte(tf1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd("add", "-A")
+	runCmd("commit", "-m", "chore: initial misaligned tf targets")
+
+	cfg := &config.Config{
+		Version: "1",
+		GitOps: config.GitOpsConfig{
+			Repo:   gitopsDir,
+			Branch: "main",
+		},
+		Services: map[string]*config.ServiceConfig{
+			"lambda-api": {
+				Environments: map[string]*config.EnvironmentConfig{
+					"prod": {
+						Repo:   gitopsDir,
+						Branch: "main",
+						Target: config.TargetConfig{
+							File: "main.tf",
+							Paths: []string{
+								"$.variable.api_version.default",
+								"$.resource.aws_lambda_function.api.image_uri",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	idx, err := NewIndexer(cfg, memStore, t.TempDir())
+	if err != nil {
+		t.Fatalf("NewIndexer failed: %v", err)
+	}
+	if err := idx.ReindexService(context.Background(), "lambda-api"); err != nil {
+		t.Fatalf("ReindexService failed: %v", err)
+	}
+
+	evt := memStore.GetActiveEvent("lambda-api", "prod")
+	if evt == nil || evt.Version != "v1.2.0" {
+		t.Fatalf("expected active version v1.2.0, got %+v", evt)
+	}
+	mismatch := memStore.GetTargetMismatch("lambda-api", "prod")
+	if mismatch == nil || len(mismatch.Values) != 2 {
+		t.Fatalf("expected mismatch with 2 values, got %+v", mismatch)
+	}
+
+	tf2 := `variable "api_version" {
+  default = "v1.2.0"
+}
+
+resource "aws_lambda_function" "api" {
+  image_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/api:1.2.0"
+}
+`
+	if err := os.WriteFile(filepath.Join(gitopsDir, "main.tf"), []byte(tf2), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd("add", "-A")
+	runCmd("commit", "-m", "chore: align tf targets to 1.2.0")
+
+	if err := idx.ReindexService(context.Background(), "lambda-api"); err != nil {
+		t.Fatalf("ReindexService after align failed: %v", err)
+	}
+	if got := memStore.GetTargetMismatch("lambda-api", "prod"); got != nil {
+		t.Fatalf("expected mismatch cleared after HCL alignment, got %+v", got)
+	}
+}
