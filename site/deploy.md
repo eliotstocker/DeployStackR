@@ -229,9 +229,10 @@ ingress:
       hosts:
         - deploystackr.example.com
 
-persistence:
-  enabled: true
-  size: 5Gi
+# Optional: persist bare Git clones across restarts (uses emptyDir by default)
+# persistence:
+#   enabled: true
+#   size: 5Gi
 ```
 
 Install or upgrade the release from GitHub Packages (GHCR):

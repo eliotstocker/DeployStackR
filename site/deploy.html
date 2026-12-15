@@ -315,9 +315,10 @@ ingress:
       hosts:
         - deploystackr.example.com
 
-persistence:
-  enabled: true
-  size: 5Gi</code></pre>
+# Optional: persist bare Git clones across restarts (uses emptyDir by default)
+# persistence:
+#   enabled: true
+#   size: 5Gi</code></pre>
 <p>Install or upgrade the release from GitHub Packages (GHCR):</p>
 <pre><code class="language-bash">helm upgrade --install deploystackr oci://ghcr.io/eliotstocker/charts/deploystackr \
   --namespace deploystackr \

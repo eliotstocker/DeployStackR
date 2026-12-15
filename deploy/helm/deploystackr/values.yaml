@@ -178,7 +178,8 @@ externalSecrets:
     property: ""
 
 persistence:
-  enabled: true
+  # Optional PVC cache for bare Git clones (uses emptyDir and RollingUpdate when false)
+  enabled: false
   existingClaim: ""
   storageClass: ""
   accessModes:
