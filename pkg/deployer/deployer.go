@@ -60,6 +60,12 @@ type Manager struct {
 	scratchDir string
 	lockMu     sync.Mutex
 	locks      map[string]*sync.Mutex
+	bgWG       sync.WaitGroup
+}
+
+// Wait blocks until any background re-index goroutines triggered by Promote finish.
+func (m *Manager) Wait() {
+	m.bgWG.Wait()
 }
 
 // NewManager creates a promotion deployment manager.
@@ -147,9 +153,13 @@ func (m *Manager) Promote(ctx context.Context, req PromotionRequest) (*Promotion
 	}
 
 	// Trigger immediate re-index of the service so store and UI reflect changes
-	go func() {
-		_ = m.indexer.ReindexService(context.Background(), req.Service)
-	}()
+	if m.indexer != nil {
+		m.bgWG.Add(1)
+		go func() {
+			defer m.bgWG.Done()
+			_ = m.indexer.ReindexService(context.Background(), req.Service)
+		}()
+	}
 
 	return res, nil
 }

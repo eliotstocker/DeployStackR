@@ -23,7 +23,7 @@ func TestDiscoverInRepoConfig(t *testing.T) {
 		}
 	}
 
-	runCmd(gitopsDir, "git", "init")
+	runCmd(gitopsDir, "git", "init", "-b", "main")
 	runCmd(gitopsDir, "git", "config", "user.name", "Tester")
 	runCmd(gitopsDir, "git", "config", "user.email", "test@example.com")
 

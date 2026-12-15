@@ -727,6 +727,7 @@ func TestPromoteToolEndToEnd(t *testing.T) {
 	}
 
 	dep := deployer.NewManager(cfg, memStore, idx, filepath.Join(scratchDir, "promotions"))
+	t.Cleanup(dep.Wait)
 	authMgr := auth.NewAuthManager(&config.AuthConfig{DevMode: true})
 
 	unauthToken := "tok_unauth_viewer"

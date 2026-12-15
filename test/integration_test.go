@@ -164,6 +164,7 @@ func TestEndToEndIndexerAndPromotion(t *testing.T) {
 
 	// Test Promotion Engine
 	depMgr := deployer.NewManager(cfg, memStore, idx, scratchDir)
+	t.Cleanup(depMgr.Wait)
 	res, err := depMgr.Promote(ctx, deployer.PromotionRequest{
 		Service:       "billing-service",
 		Environment:   "staging",
