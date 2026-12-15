@@ -352,10 +352,12 @@
           disabled={submitting ||
             !canDeploy ||
             !selectedVersion ||
-            selectedVersion === currentActiveVersion}
+            (selectedVersion === currentActiveVersion && !activeEnvView?.target_mismatch)}
         >
           {#if submitting}
             <span class="spinner-small"></span> Deploying...
+          {:else if selectedVersion === currentActiveVersion && activeEnvView?.target_mismatch}
+            Re-align in {selectedEnv}
           {:else if selectedVersion === currentActiveVersion}
             Active in {selectedEnv}
           {:else}

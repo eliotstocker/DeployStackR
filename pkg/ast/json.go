@@ -5,60 +5,105 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"unicode"
 )
 
-// ExtractJSONValue reads a scalar value at the specified path from JSON content.
+// ExtractJSONValue reads the first scalar value at the specified path from JSON content.
 func ExtractJSONValue(content []byte, path string) (string, error) {
-	segments, err := ParsePath(path)
+	vals, err := ExtractJSONValues(content, path)
 	if err != nil {
 		return "", err
 	}
-
-	resolved, err := resolveJSONSegments(content, segments)
-	if err != nil {
-		return "", err
-	}
-
-	start, end, val, err := locateJSONScalar(content, resolved)
-	if err != nil {
-		return "", err
-	}
-	_ = start
-	_ = end
-	return val, nil
+	return vals[0], nil
 }
 
-// MutateJSON updates a scalar value at the specified path while preserving original indentation and formatting.
-func MutateJSON(content []byte, path string, newValue string) ([]byte, error) {
+// ExtractJSONValues reads all matching scalar values at the specified path from JSON content.
+func ExtractJSONValues(content []byte, path string) ([]string, error) {
 	segments, err := ParsePath(path)
 	if err != nil {
 		return nil, err
 	}
 
-	resolved, err := resolveJSONSegments(content, segments)
+	paths, err := resolveAllJSONSegments(content, segments)
 	if err != nil {
 		return nil, err
 	}
 
-	start, end, _, err := locateJSONScalar(content, resolved)
+	vals := make([]string, 0, len(paths))
+	for _, p := range paths {
+		_, _, val, err := locateJSONScalar(content, p)
+		if err != nil {
+			return nil, err
+		}
+		vals = append(vals, val)
+	}
+	return vals, nil
+}
+
+// MutateJSON updates all matching scalar values at the specified path while preserving original formatting.
+func MutateJSON(content []byte, path string, newValue string) ([]byte, error) {
+	return MutateJSONFunc(content, path, func(string) string {
+		return newValue
+	})
+}
+
+// MutateJSONFunc updates all matching scalar values at path using transform while preserving original formatting.
+func MutateJSONFunc(content []byte, path string, transform func(oldVal string) string) ([]byte, error) {
+	segments, err := ParsePath(path)
 	if err != nil {
 		return nil, err
 	}
 
-	// Format newValue as JSON string or number/bool
-	encodedVal, err := json.Marshal(newValue)
+	paths, err := resolveAllJSONSegments(content, segments)
 	if err != nil {
-		return nil, fmt.Errorf("marshal new value: %w", err)
+		return nil, err
 	}
 
-	var result bytes.Buffer
-	result.Write(content[:start])
-	result.Write(encodedVal)
-	result.Write(content[end:])
+	type jsonReplacement struct {
+		start  int
+		end    int
+		oldVal string
+	}
 
-	return result.Bytes(), nil
+	replacements := make([]jsonReplacement, 0, len(paths))
+	seenSpans := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		start, end, oldVal, err := locateJSONScalar(content, p)
+		if err != nil {
+			return nil, err
+		}
+		key := fmt.Sprintf("%d:%d", start, end)
+		if seenSpans[key] {
+			continue
+		}
+		seenSpans[key] = true
+		replacements = append(replacements, jsonReplacement{start: start, end: end, oldVal: oldVal})
+	}
+
+	//apply replacements from back to front so earlier byte offsets remain valid
+	sort.Slice(replacements, func(i, j int) bool {
+		return replacements[i].start > replacements[j].start
+	})
+
+	working := make([]byte, len(content))
+	copy(working, content)
+
+	for _, r := range replacements {
+		encodedVal, err := json.Marshal(transform(r.oldVal))
+		if err != nil {
+			return nil, fmt.Errorf("marshal new value: %w", err)
+		}
+		var next bytes.Buffer
+		next.Grow(len(working) - (r.end - r.start) + len(encodedVal))
+		next.Write(working[:r.start])
+		next.Write(encodedVal)
+		next.Write(working[r.end:])
+		working = next.Bytes()
+	}
+
+	return working, nil
 }
 
 // locateJSONScalar finds the start and end byte offsets of the scalar value at path.
@@ -244,16 +289,16 @@ func findLiteralBounds(content []byte, endOffset int) (int, int) {
 	return start, end
 }
 
-func resolveJSONSegments(content []byte, segments []PathSegment) ([]PathSegment, error) {
+func resolveAllJSONSegments(content []byte, segments []PathSegment) ([][]PathSegment, error) {
 	hasSpecial := false
 	for _, s := range segments {
-		if(s.Type == SegmentFilter || (s.Type == SegmentIndex && s.Index < 0) || s.Type == SegmentWildcard) {
+		if s.Type == SegmentFilter || (s.Type == SegmentIndex && s.Index < 0) || s.Type == SegmentWildcard {
 			hasSpecial = true
 			break
 		}
 	}
-	if(!hasSpecial) {
-		return segments, nil
+	if !hasSpecial {
+		return [][]PathSegment{segments}, nil
 	}
 
 	var root any
@@ -261,73 +306,106 @@ func resolveJSONSegments(content []byte, segments []PathSegment) ([]PathSegment,
 		return nil, fmt.Errorf("json parse for path resolution: %w", err)
 	}
 
-	resolved := make([]PathSegment, 0, len(segments))
-	curr := root
+	return expandJSONSegments(root, segments, nil)
+}
 
-	for _, seg := range segments {
-		switch seg.Type {
-		case SegmentField:
-			m, ok := curr.(map[string]any)
-			if(!ok) {
-				return nil, fmt.Errorf("expected object at %s", seg.Field)
-			}
-			val, exists := m[seg.Field]
-			if(!exists) {
-				return nil, fmt.Errorf("key not found: %s", seg.Field)
-			}
-			curr = val
-			resolved = append(resolved, seg)
-
-		case SegmentIndex:
-			arr, ok := curr.([]any)
-			if(!ok) {
-				return nil, fmt.Errorf("expected array at index %d", seg.Index)
-			}
-			idx := seg.Index
-			if(idx < 0) {
-				idx = len(arr) + idx
-			}
-			if(idx < 0 || idx >= len(arr)) {
-				return nil, fmt.Errorf("index out of bounds: %d (len=%d)", seg.Index, len(arr))
-			}
-			curr = arr[idx]
-			resolved = append(resolved, PathSegment{Type: SegmentIndex, Index: idx})
-
-		case SegmentFilter:
-			arr, ok := curr.([]any)
-			if(!ok) {
-				return nil, fmt.Errorf("expected array for filter expression")
-			}
-			matchedIdx := -1
-			for aIdx, item := range arr {
-				if matchJSONFilter(item, seg.Filter) {
-					matchedIdx = aIdx
-					break
-				}
-			}
-			if(matchedIdx == -1) {
-				return nil, fmt.Errorf("no item matching filter expression")
-			}
-			curr = arr[matchedIdx]
-			resolved = append(resolved, PathSegment{Type: SegmentIndex, Index: matchedIdx})
-
-		case SegmentWildcard:
-			if arr, ok := curr.([]any); ok && len(arr) > 0 {
-				curr = arr[0]
-				resolved = append(resolved, PathSegment{Type: SegmentIndex, Index: 0})
-			} else if m, ok := curr.(map[string]any); ok && len(m) > 0 {
-				for k, v := range m {
-					curr = v
-					resolved = append(resolved, PathSegment{Type: SegmentField, Field: k})
-					break
-				}
-			} else {
-				return nil, fmt.Errorf("wildcard target empty")
-			}
-		}
+func expandJSONSegments(curr any, segments []PathSegment, prefix []PathSegment) ([][]PathSegment, error) {
+	if len(segments) < 1 {
+		out := make([]PathSegment, len(prefix))
+		copy(out, prefix)
+		return [][]PathSegment{out}, nil
 	}
 
-	return resolved, nil
+	seg := segments[0]
+	rest := segments[1:]
+
+	appendSeg := func(s PathSegment) []PathSegment {
+		next := make([]PathSegment, len(prefix)+1)
+		copy(next, prefix)
+		next[len(prefix)] = s
+		return next
+	}
+
+	switch seg.Type {
+	case SegmentField:
+		m, ok := curr.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("expected object at %s", seg.Field)
+		}
+		val, exists := m[seg.Field]
+		if !exists {
+			return nil, fmt.Errorf("key not found: %s", seg.Field)
+		}
+		return expandJSONSegments(val, rest, appendSeg(seg))
+
+	case SegmentIndex:
+		arr, ok := curr.([]any)
+		if !ok {
+			return nil, fmt.Errorf("expected array at index %d", seg.Index)
+		}
+		idx := seg.Index
+		if idx < 0 {
+			idx = len(arr) + idx
+		}
+		if idx < 0 || idx >= len(arr) {
+			return nil, fmt.Errorf("index out of bounds: %d (len=%d)", seg.Index, len(arr))
+		}
+		return expandJSONSegments(arr[idx], rest, appendSeg(PathSegment{Type: SegmentIndex, Index: idx}))
+
+	case SegmentFilter:
+		arr, ok := curr.([]any)
+		if !ok {
+			return nil, fmt.Errorf("expected array for filter expression")
+		}
+		var all [][]PathSegment
+		var lastErr error
+		for aIdx, item := range arr {
+			if matchJSONFilter(item, seg.Filter) {
+				paths, err := expandJSONSegments(item, rest, appendSeg(PathSegment{Type: SegmentIndex, Index: aIdx}))
+				if err == nil && len(paths) > 0 {
+					all = append(all, paths...)
+				} else if err != nil {
+					lastErr = err
+				}
+			}
+		}
+		if len(all) > 0 {
+			return all, nil
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("no item matching filter expression")
+
+	case SegmentWildcard:
+		var all [][]PathSegment
+		if arr, ok := curr.([]any); ok && len(arr) > 0 {
+			for aIdx, item := range arr {
+				if paths, err := expandJSONSegments(item, rest, appendSeg(PathSegment{Type: SegmentIndex, Index: aIdx})); err == nil && len(paths) > 0 {
+					all = append(all, paths...)
+				}
+			}
+		} else if m, ok := curr.(map[string]any); ok && len(m) > 0 {
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if paths, err := expandJSONSegments(m[k], rest, appendSeg(PathSegment{Type: SegmentField, Field: k})); err == nil && len(paths) > 0 {
+					all = append(all, paths...)
+				}
+			}
+		} else {
+			return nil, fmt.Errorf("wildcard target empty")
+		}
+		if len(all) > 0 {
+			return all, nil
+		}
+		return nil, fmt.Errorf("wildcard matched no elements")
+	}
+
+	return nil, fmt.Errorf("unsupported segment type")
 }
 
 func matchJSONFilter(item any, expr *FilterExpr) bool {

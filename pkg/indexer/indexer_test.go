@@ -109,3 +109,103 @@ services:
 		t.Errorf("expected active version v1.0.0, got %s", evt.Version)
 	}
 }
+
+func TestIndexerMultiTargetAlignmentAndMismatch(t *testing.T) {
+	gitopsDir := t.TempDir()
+	runCmd := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = gitopsDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s (%v)", args, string(out), err)
+		}
+	}
+
+	runCmd("init", "-b", "main")
+	runCmd("config", "user.name", "Tester")
+	runCmd("config", "user.email", "test@example.com")
+
+	//commit 1: misaligned multi-path + multi-match filter
+	manifest1 := `images:
+  - name: nousresearch/hermes-agent
+    newTag: v1.2.0
+  - name: nousresearch/hermes-agent
+    newTag: v1.0.0
+worker:
+  image: ghcr.io/org/worker:v1.2.0
+`
+	if err := os.WriteFile(filepath.Join(gitopsDir, "kustomization.yaml"), []byte(manifest1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd("add", "-A")
+	runCmd("commit", "-m", "chore: initial misaligned targets")
+
+	cfg := &config.Config{
+		Version: "1",
+		GitOps: config.GitOpsConfig{
+			Repo:   gitopsDir,
+			Branch: "main",
+		},
+		Services: map[string]*config.ServiceConfig{
+			"hermes": {
+				Environments: map[string]*config.EnvironmentConfig{
+					"staging": {
+						Repo:   gitopsDir,
+						Branch: "main",
+						Target: config.TargetConfig{
+							File: "kustomization.yaml",
+							Paths: []string{
+								"$.images[?@.name == 'nousresearch/hermes-agent'].newTag",
+								"$.worker.image",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	idx, err := NewIndexer(cfg, memStore, t.TempDir())
+	if err != nil {
+		t.Fatalf("NewIndexer failed: %v", err)
+	}
+	if err := idx.ReindexService(context.Background(), "hermes"); err != nil {
+		t.Fatalf("ReindexService failed: %v", err)
+	}
+
+	//active version reflects the first target
+	evt := memStore.GetActiveEvent("hermes", "staging")
+	if evt == nil || evt.Version != "v1.2.0" {
+		t.Fatalf("expected active version v1.2.0, got %+v", evt)
+	}
+
+	mismatch := memStore.GetTargetMismatch("hermes", "staging")
+	if mismatch == nil {
+		t.Fatalf("expected target mismatch when second filter match is v1.0.0")
+	}
+	if mismatch.Expected != "v1.2.0" || len(mismatch.Values) != 3 {
+		t.Fatalf("unexpected mismatch payload: %+v", mismatch)
+	}
+
+	//commit 2: re-align all targets (including repo/app:v1.2.0 vs bare v1.2.0)
+	manifest2 := `images:
+  - name: nousresearch/hermes-agent
+    newTag: v1.2.0
+  - name: nousresearch/hermes-agent
+    newTag: v1.2.0
+worker:
+  image: ghcr.io/org/worker:1.2.0
+`
+	if err := os.WriteFile(filepath.Join(gitopsDir, "kustomization.yaml"), []byte(manifest2), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd("add", "-A")
+	runCmd("commit", "-m", "chore: align all targets to v1.2.0")
+
+	if err := idx.ReindexService(context.Background(), "hermes"); err != nil {
+		t.Fatalf("ReindexService after align failed: %v", err)
+	}
+	if got := memStore.GetTargetMismatch("hermes", "staging"); got != nil {
+		t.Fatalf("expected mismatch cleared after alignment, got %+v", got)
+	}
+}

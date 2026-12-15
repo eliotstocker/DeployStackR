@@ -242,3 +242,118 @@ items:
 		t.Fatalf("expected 'cherry', got %s", valJSON)
 	}
 }
+
+func TestYAMLMultiMatchFilterWildcardAndMultiDoc(t *testing.T) {
+	kustomizeYAML := `apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+images:
+  - name: nousresearch/hermes-agent
+    newTag: v1.0.0
+  - name: busybox
+    newTag: "1.36"
+  - name: nousresearch/hermes-agent
+    newTag: v0.9.0
+`
+	path := "$.images[?@.name == 'nousresearch/hermes-agent'].newTag"
+	vals, err := ExtractYAMLValues([]byte(kustomizeYAML), path)
+	if err != nil {
+		t.Fatalf("ExtractYAMLValues failed: %v", err)
+	}
+	if len(vals) != 2 || vals[0] != "v1.0.0" || vals[1] != "v0.9.0" {
+		t.Fatalf("unexpected extracted values: %+v", vals)
+	}
+
+	mutated, err := MutateYAML([]byte(kustomizeYAML), path, "v1.2.0")
+	if err != nil {
+		t.Fatalf("MutateYAML failed: %v", err)
+	}
+	after, err := ExtractYAMLValues(mutated, path)
+	if err != nil {
+		t.Fatalf("ExtractYAMLValues after mutate failed: %v", err)
+	}
+	if len(after) != 2 || after[0] != "v1.2.0" || after[1] != "v1.2.0" {
+		t.Fatalf("expected both matches updated to v1.2.0, got %+v", after)
+	}
+	if !strings.Contains(string(mutated), "newTag: \"1.36\"") {
+		t.Fatalf("accidentally modified unrelated busybox tag:\n%s", string(mutated))
+	}
+
+	//wildcard across sequence
+	wcVals, err := ExtractYAMLValues([]byte(kustomizeYAML), "$.images[*].newTag")
+	if err != nil {
+		t.Fatalf("ExtractYAMLValues wildcard failed: %v", err)
+	}
+	if len(wcVals) != 3 {
+		t.Fatalf("expected 3 wildcard values, got %+v", wcVals)
+	}
+
+	//multi-document YAML
+	multiDoc := `image:
+  tag: v1.0.0
+---
+image:
+  tag: v1.0.0
+`
+	docVals, err := ExtractYAMLValues([]byte(multiDoc), "$.image.tag")
+	if err != nil {
+		t.Fatalf("ExtractYAMLValues multi-doc failed: %v", err)
+	}
+	if len(docVals) != 2 {
+		t.Fatalf("expected 2 multi-doc matches, got %+v", docVals)
+	}
+	mutatedDocs, err := MutateYAMLFunc([]byte(multiDoc), "$.image.tag", func(old string) string {
+		return "v2.0.0"
+	})
+	if err != nil {
+		t.Fatalf("MutateYAMLFunc multi-doc failed: %v", err)
+	}
+	docAfter, err := ExtractYAMLValues(mutatedDocs, "$.image.tag")
+	if err != nil {
+		t.Fatalf("ExtractYAMLValues after multi-doc mutate failed: %v", err)
+	}
+	if len(docAfter) != 2 || docAfter[0] != "v2.0.0" || docAfter[1] != "v2.0.0" {
+		t.Fatalf("expected both docs updated to v2.0.0, got %+v", docAfter)
+	}
+}
+
+func TestJSONMultiMatchFilterAndWildcard(t *testing.T) {
+	jsonDoc := `{
+  "images": [
+    {"name": "nousresearch/hermes-agent", "newTag": "v1"},
+    {"name": "other/img", "newTag": "latest"},
+    {"name": "nousresearch/hermes-agent", "newTag": "v0.9.10-rc1"}
+  ]
+}`
+	path := "$.images[?@.name == 'nousresearch/hermes-agent'].newTag"
+	vals, err := ExtractJSONValues([]byte(jsonDoc), path)
+	if err != nil {
+		t.Fatalf("ExtractJSONValues failed: %v", err)
+	}
+	if len(vals) != 2 || vals[0] != "v1" || vals[1] != "v0.9.10-rc1" {
+		t.Fatalf("unexpected JSON values: %+v", vals)
+	}
+
+	//use a replacement with different length than both originals to verify reverse-offset splicing
+	mutated, err := MutateJSON([]byte(jsonDoc), path, "v2.3.4")
+	if err != nil {
+		t.Fatalf("MutateJSON failed: %v", err)
+	}
+	after, err := ExtractJSONValues(mutated, path)
+	if err != nil {
+		t.Fatalf("ExtractJSONValues after mutate failed: %v", err)
+	}
+	if len(after) != 2 || after[0] != "v2.3.4" || after[1] != "v2.3.4" {
+		t.Fatalf("expected both JSON matches updated to v2.3.4, got %+v", after)
+	}
+	if !strings.Contains(string(mutated), `{"name": "other/img", "newTag": "latest"}`) {
+		t.Fatalf("accidentally modified unrelated JSON element:\n%s", string(mutated))
+	}
+
+	wcVals, err := ExtractJSONValues([]byte(jsonDoc), "$.images[*].newTag")
+	if err != nil {
+		t.Fatalf("ExtractJSONValues wildcard failed: %v", err)
+	}
+	if len(wcVals) != 3 {
+		t.Fatalf("expected 3 JSON wildcard matches, got %+v", wcVals)
+	}
+}

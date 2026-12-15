@@ -11,17 +11,40 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ExtractYAMLValue reads a scalar value at the specified path from YAML content.
+// ExtractYAMLValue reads the first scalar value at the specified path from YAML content.
 func ExtractYAMLValue(content []byte, path string) (string, error) {
-	node, err := findYAMLNode(content, path)
+	vals, err := ExtractYAMLValues(content, path)
 	if err != nil {
 		return "", err
 	}
-	return node.Value, nil
+	return vals[0], nil
 }
 
-// MutateYAML updates a scalar value at the specified path, preserving comments and formatting.
+// ExtractYAMLValues reads all matching scalar values at the specified path from YAML content.
+func ExtractYAMLValues(content []byte, path string) ([]string, error) {
+	nodes, err := findYAMLNodes(content, path)
+	if err != nil {
+		return nil, err
+	}
+	vals := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if n.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("target at %s is not a scalar node (kind=%d)", path, n.Kind)
+		}
+		vals = append(vals, n.Value)
+	}
+	return vals, nil
+}
+
+// MutateYAML updates all matching scalar values at the specified path, preserving comments and formatting.
 func MutateYAML(content []byte, path string, newValue string) ([]byte, error) {
+	return MutateYAMLFunc(content, path, func(string) string {
+		return newValue
+	})
+}
+
+// MutateYAMLFunc updates all matching scalar values at path using transform, preserving comments and formatting.
+func MutateYAMLFunc(content []byte, path string, transform func(oldVal string) string) ([]byte, error) {
 	docs, err := decodeYAMLDocs(content)
 	if err != nil {
 		return nil, err
@@ -32,31 +55,34 @@ func MutateYAML(content []byte, path string, newValue string) ([]byte, error) {
 		return nil, err
 	}
 
-	var targetNode *yaml.Node
+	var targetNodes []*yaml.Node
 	var lastErr error
 	for _, doc := range docs {
-		node, err := resolveNode(doc, segments)
-		if err == nil {
-			targetNode = node
-			break
+		nodes, err := resolveNodes(doc, segments)
+		if err == nil && len(nodes) > 0 {
+			targetNodes = append(targetNodes, nodes...)
+		} else if err != nil {
+			lastErr = err
 		}
-		lastErr = err
 	}
 
-	if targetNode == nil {
+	if len(targetNodes) < 1 {
 		return nil, fmt.Errorf("resolve path %s: %w", path, lastErr)
 	}
 
-	if targetNode.Kind != yaml.ScalarNode {
-		return nil, fmt.Errorf("target at %s is not a scalar node (kind=%d)", path, targetNode.Kind)
+	for _, targetNode := range targetNodes {
+		if targetNode.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("target at %s is not a scalar node (kind=%d)", path, targetNode.Kind)
+		}
 	}
 
-	// In-place mutate the scalar value while preserving styles and comments
-	targetNode.Value = newValue
+	//in-place mutate scalar values while preserving styles and comments
+	for _, targetNode := range targetNodes {
+		targetNode.Value = transform(targetNode.Value)
+	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
-	// Detect indentation: default to 2
 	indent := detectYAMLIndent(content)
 	enc.SetIndent(indent)
 
@@ -89,7 +115,7 @@ func decodeYAMLDocs(content []byte) ([]*yaml.Node, error) {
 	return docs, nil
 }
 
-func findYAMLNode(content []byte, path string) (*yaml.Node, error) {
+func findYAMLNodes(content []byte, path string) ([]*yaml.Node, error) {
 	docs, err := decodeYAMLDocs(content)
 	if err != nil {
 		return nil, err
@@ -100,28 +126,33 @@ func findYAMLNode(content []byte, path string) (*yaml.Node, error) {
 		return nil, err
 	}
 
+	var all []*yaml.Node
 	var lastErr error
 	for _, doc := range docs {
-		node, err := resolveNode(doc, segments)
-		if err == nil {
-			return node, nil
+		nodes, err := resolveNodes(doc, segments)
+		if err == nil && len(nodes) > 0 {
+			all = append(all, nodes...)
+		} else if err != nil {
+			lastErr = err
 		}
-		lastErr = err
 	}
 
-	return nil, fmt.Errorf("resolve path %s: %w", path, lastErr)
+	if len(all) < 1 {
+		return nil, fmt.Errorf("resolve path %s: %w", path, lastErr)
+	}
+	return all, nil
 }
 
-func resolveNode(current *yaml.Node, segments []PathSegment) (*yaml.Node, error) {
+func resolveNodes(current *yaml.Node, segments []PathSegment) ([]*yaml.Node, error) {
 	if current.Kind == yaml.DocumentNode {
 		if len(current.Content) == 0 {
 			return nil, fmt.Errorf("empty yaml document")
 		}
-		return resolveNode(current.Content[0], segments)
+		return resolveNodes(current.Content[0], segments)
 	}
 
 	if len(segments) == 0 {
-		return current, nil
+		return []*yaml.Node{current}, nil
 	}
 
 	seg := segments[0]
@@ -132,12 +163,11 @@ func resolveNode(current *yaml.Node, segments []PathSegment) (*yaml.Node, error)
 		if current.Kind != yaml.MappingNode {
 			return nil, fmt.Errorf("expected mapping node, got kind %d for key %s", current.Kind, seg.Field)
 		}
-		// In mapping nodes, Content is [key1, val1, key2, val2, ...]
 		for i := 0; i < len(current.Content); i += 2 {
 			keyNode := current.Content[i]
 			valNode := current.Content[i+1]
 			if keyNode.Value == seg.Field {
-				return resolveNode(valNode, rest)
+				return resolveNodes(valNode, rest)
 			}
 		}
 		return nil, fmt.Errorf("key not found: %s", seg.Field)
@@ -147,38 +177,55 @@ func resolveNode(current *yaml.Node, segments []PathSegment) (*yaml.Node, error)
 			return nil, fmt.Errorf("expected sequence node, got kind %d for index %d", current.Kind, seg.Index)
 		}
 		idx := seg.Index
-		if(idx < 0) {
+		if idx < 0 {
 			idx = len(current.Content) + idx
 		}
 		if idx < 0 || idx >= len(current.Content) {
 			return nil, fmt.Errorf("index out of bounds: %d (len=%d)", seg.Index, len(current.Content))
 		}
-		return resolveNode(current.Content[idx], rest)
+		return resolveNodes(current.Content[idx], rest)
 
 	case SegmentFilter:
 		if current.Kind != yaml.SequenceNode {
 			return nil, fmt.Errorf("expected sequence node for filter, got kind %d", current.Kind)
 		}
+		var out []*yaml.Node
+		var lastErr error
 		for _, item := range current.Content {
 			if matchYAMLFilter(item, seg.Filter) {
-				return resolveNode(item, rest)
+				nodes, err := resolveNodes(item, rest)
+				if err == nil && len(nodes) > 0 {
+					out = append(out, nodes...)
+				} else if err != nil {
+					lastErr = err
+				}
 			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+		if lastErr != nil {
+			return nil, lastErr
 		}
 		return nil, fmt.Errorf("no item matching filter expression")
 
 	case SegmentWildcard:
+		var out []*yaml.Node
 		if current.Kind == yaml.SequenceNode {
 			for _, item := range current.Content {
-				if node, err := resolveNode(item, rest); err == nil {
-					return node, nil
+				if nodes, err := resolveNodes(item, rest); err == nil && len(nodes) > 0 {
+					out = append(out, nodes...)
 				}
 			}
 		} else if current.Kind == yaml.MappingNode {
 			for i := 1; i < len(current.Content); i += 2 {
-				if node, err := resolveNode(current.Content[i], rest); err == nil {
-					return node, nil
+				if nodes, err := resolveNodes(current.Content[i], rest); err == nil && len(nodes) > 0 {
+					out = append(out, nodes...)
 				}
 			}
+		}
+		if len(out) > 0 {
+			return out, nil
 		}
 		return nil, fmt.Errorf("wildcard matched no elements")
 	}

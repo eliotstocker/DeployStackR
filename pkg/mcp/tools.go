@@ -86,7 +86,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "get_deploy_queue",
-			Description: "Inspect the GitOps promotion queue across services or for a specific service/context repository: open promotion pull requests awaiting merge, in-flight cluster rollouts, and unpromoted upstream candidate versions ahead of each environment's active version.",
+			Description: "Inspect the GitOps promotion queue across services or for a specific service/context repository: open promotion pull requests awaiting merge, in-flight cluster rollouts, unpromoted upstream candidate versions ahead of each environment's active version, and optionally older/past upstream deployable versions behind the active version.",
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -105,6 +105,10 @@ func (s *Server) registerTools() {
 					"only_queued": map[string]interface{}{
 						"type":        "boolean",
 						"description": "When true, omit environments and services that are up to date with no pending promotion PR or active rollout.",
+					},
+					"include_past": map[string]interface{}{
+						"type":        "boolean",
+						"description": "When true, also include up to 20 older upstream deployable versions behind each environment's active version in 'past_versions'. Defaults to false.",
 					},
 				},
 			},
@@ -140,6 +144,10 @@ func (s *Server) registerTools() {
 					"to_version": map[string]interface{}{
 						"type":        "string",
 						"description": "Target version/tag to compare to. Defaults to 'latest' upstream candidate version.",
+					},
+					"include_full_messages": map[string]interface{}{
+						"type":        "boolean",
+						"description": "When true, include each commit's full multi-line commit message in the 'message' field in addition to the single-line 'subject'. Defaults to false.",
 					},
 				},
 			},
@@ -482,6 +490,8 @@ type deployedEnvView struct {
 	WriteStrategy    string                  `json:"write_strategy"`
 	TargetFile       string                  `json:"target_file"`
 	TargetPath       string                  `json:"target_path"`
+	TargetPaths      []string                `json:"target_paths,omitempty"`
+	TargetMismatch   *store.TargetMismatch   `json:"target_mismatch,omitempty"`
 	PendingPR        *store.PendingPR        `json:"pending_pr,omitempty"`
 	ClusterStatus    *cluster.Status         `json:"cluster_status,omitempty"`
 	CanDeploy        bool                    `json:"can_deploy"`
@@ -576,13 +586,20 @@ func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) Cal
 				repo = defaultGitOpsRepo
 			}
 
+			targetPaths := envCfg.Target.GetPaths()
 			view := deployedEnvView{
 				Repo:          repo,
 				Branch:        envCfg.Branch,
 				WriteStrategy: envCfg.WriteStrategy.Mode,
 				TargetFile:    envCfg.Target.File,
-				TargetPath:    envCfg.Target.Path,
+				TargetPath:    envCfg.Target.PrimaryPath(),
 				RecentEvents:  recentEvts,
+			}
+			if len(targetPaths) > 1 {
+				view.TargetPaths = targetPaths
+			}
+			if s.deps.Store != nil {
+				view.TargetMismatch = s.deps.Store.GetTargetMismatch(svc.Name, envName)
 			}
 
 			if activeEvt != nil {
@@ -667,14 +684,15 @@ type queuedVersionView struct {
 }
 
 type queueEnvView struct {
-	ActiveVersion   string              `json:"active_version"`
-	LatestVersion   string              `json:"latest_version,omitempty"`
-	IsUpToDate      bool                `json:"is_up_to_date"`
-	VersionsBehind  int                 `json:"versions_behind"`
-	PendingPR       *store.PendingPR    `json:"pending_pr,omitempty"`
-	InFlightRollout bool                `json:"in_flight_rollout"`
-	ClusterStatus   *cluster.Status     `json:"cluster_status,omitempty"`
-	QueuedVersions  []queuedVersionView `json:"queued_versions"`
+	ActiveVersion   string               `json:"active_version"`
+	LatestVersion   string               `json:"latest_version,omitempty"`
+	IsUpToDate      bool                 `json:"is_up_to_date"`
+	VersionsBehind  int                  `json:"versions_behind"`
+	PendingPR       *store.PendingPR     `json:"pending_pr,omitempty"`
+	InFlightRollout bool                 `json:"in_flight_rollout"`
+	ClusterStatus   *cluster.Status      `json:"cluster_status,omitempty"`
+	QueuedVersions  []queuedVersionView  `json:"queued_versions"`
+	PastVersions    *[]queuedVersionView `json:"past_versions,omitempty"`
 }
 
 type queueServiceView struct {
@@ -691,6 +709,7 @@ func (s *Server) handleGetDeployQueue(ctx context.Context, raw json.RawMessage) 
 		ContextRepo string `json:"context_repo"`
 		Environment string `json:"environment"`
 		OnlyQueued  bool   `json:"only_queued"`
+		IncludePast bool   `json:"include_past"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid arguments: " + err.Error())
@@ -778,6 +797,12 @@ func (s *Server) handleGetDeployQueue(ctx context.Context, raw json.RawMessage) 
 				svcBehind = true
 			}
 
+			var pastPtr *[]queuedVersionView
+			if args.IncludePast {
+				past := computePastVersions(activeVer, versions)
+				pastPtr = &past
+			}
+
 			envViews[envName] = queueEnvView{
 				ActiveVersion:   activeVer,
 				LatestVersion:   latestVer,
@@ -787,6 +812,7 @@ func (s *Server) handleGetDeployQueue(ctx context.Context, raw json.RawMessage) 
 				InFlightRollout: inFlight,
 				ClusterStatus:   clusterSt,
 				QueuedVersions:  queued,
+				PastVersions:    pastPtr,
 			}
 		}
 
@@ -860,6 +886,40 @@ func computeQueuedVersions(activeVer, latestVer string, versions []provider.Vers
 		isUpToDate = false
 	}
 
+	return toQueuedVersionViews(matched), versionsBehind, isUpToDate
+}
+
+func computePastVersions(activeVer string, versions []provider.VersionInfo) []queuedVersionView {
+	if len(versions) < 1 || activeVer == "" || activeVer == "unknown" {
+		return make([]queuedVersionView, 0)
+	}
+
+	var matched []provider.VersionInfo
+	foundIdx := -1
+	for idx, v := range versions {
+		if AreVersionsEqual(v.Version, activeVer) {
+			foundIdx = idx
+			break
+		}
+	}
+
+	if foundIdx > -1 {
+		if foundIdx+1 < len(versions) {
+			matched = versions[foundIdx+1:]
+		}
+	} else {
+		activeTag := ExtractVersionTag(activeVer)
+		for _, v := range versions {
+			if provider.CompareVersions(v.Version, activeTag) < 0 {
+				matched = append(matched, v)
+			}
+		}
+	}
+
+	return toQueuedVersionViews(matched)
+}
+
+func toQueuedVersionViews(matched []provider.VersionInfo) []queuedVersionView {
 	capCount := len(matched)
 	if capCount > 20 {
 		capCount = 20
@@ -880,16 +940,17 @@ func computeQueuedVersions(activeVer, latestVer string, versions []provider.Vers
 			Changelog:   changelog,
 		})
 	}
-	return out, versionsBehind, isUpToDate
+	return out
 }
 
 func (s *Server) handleGetVersionDiff(ctx context.Context, raw json.RawMessage) CallToolResult {
 	var args struct {
-		Service     string `json:"service"`
-		ContextRepo string `json:"context_repo"`
-		Environment string `json:"environment"`
-		FromVersion string `json:"from_version"`
-		ToVersion   string `json:"to_version"`
+		Service             string `json:"service"`
+		ContextRepo         string `json:"context_repo"`
+		Environment         string `json:"environment"`
+		FromVersion         string `json:"from_version"`
+		ToVersion           string `json:"to_version"`
+		IncludeFullMessages bool   `json:"include_full_messages"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid arguments: " + err.Error())
@@ -986,7 +1047,10 @@ func (s *Server) handleGetVersionDiff(ctx context.Context, raw json.RawMessage) 
 		_ = git.CloneOrFetch(ctx, cloneURL, "", repoDir, true)
 	}
 
-	diff, err := git.GetVersionDiff(ctx, repoDir, fromRef, toRef, svcCfg.Context.GetTagPrefix())
+	diff, err := git.GetVersionDiffWithOptions(ctx, repoDir, fromRef, toRef, git.VersionDiffOptions{
+		TagPrefix:           svcCfg.Context.GetTagPrefix(),
+		IncludeFullMessages: args.IncludeFullMessages,
+	})
 	if err != nil || diff == nil {
 		msg := "no diff available"
 		if err != nil {

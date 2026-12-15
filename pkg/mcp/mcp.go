@@ -267,7 +267,7 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 					"name":    "deploystackr",
 					"version": "1.0.0",
 				},
-				"instructions": "DeployStackr is a GitOps promotion dashboard and version promotion trigger. Use list_services for lightweight discovery of configured services, get_deployed to inspect active GitOps-declared versions, get_history for paginated promotion audit history, get_deploy_queue to inspect open promotion PRs and unpromoted upstream candidate versions, get_version_diff to compare commits between versions, and promote to trigger a GitOps promotion via direct commit or Pull Request. Tools allow choosing a target by service name ('service') or context repository ('context_repo').",
+				"instructions": "DeployStackr is a GitOps promotion dashboard and version promotion trigger. Use list_services for lightweight discovery of configured services, get_deployed to inspect active GitOps-declared versions, get_history for paginated promotion audit history, get_deploy_queue to inspect open promotion PRs and unpromoted upstream candidate versions (and optionally older past deployables via include_past), get_version_diff to compare commits between versions (with optional include_full_messages for full commit bodies), and promote to trigger a GitOps promotion via direct commit or Pull Request. Tools allow choosing a target by service name ('service') or context repository ('context_repo').",
 			},
 		}, true
 

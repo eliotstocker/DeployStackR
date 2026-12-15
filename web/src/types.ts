@@ -46,6 +46,16 @@ export type ClusterStatus = {
     message?: string;
 };
 
+export interface TargetValue {
+  path: string;
+  value: string;
+}
+
+export interface TargetMismatch {
+  expected: string;
+  values: TargetValue[];
+}
+
 export interface EnvironmentView {
   repo?: string;
   active_version: string;
@@ -56,6 +66,8 @@ export interface EnvironmentView {
   write_strategy: 'direct' | 'pull_request' | string;
   target_file: string;
   target_path: string;
+  target_paths?: string[];
+  target_mismatch?: TargetMismatch;
   recent_events?: DeploymentEvent[];
   pending_pr?: PendingPR;
   cluster_status?: ClusterStatus;

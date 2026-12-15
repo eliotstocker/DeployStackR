@@ -877,6 +877,332 @@ func TestPromoteToolEndToEnd(t *testing.T) {
 	}
 }
 
+func TestGetDeployQueueIncludePast(t *testing.T) {
+	cfg := &config.Config{
+		Version:             "1",
+		EnvironmentPriority: []string{"dev", "staging", "production", "qa"},
+		Services: map[string]*config.ServiceConfig{
+			"billing-service": {
+				DisplayName: "Billing Service",
+				Context:     config.ContextConfig{Repo: "org/billing-service"},
+				Environments: map[string]*config.EnvironmentConfig{
+					"dev":        {Branch: "main"},
+					"staging":    {Branch: "main"},
+					"production": {Branch: "main"},
+					"qa":         {Branch: "main"},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	memStore.SetVersions("billing-service", []string{"v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"})
+
+	now := time.Now().UTC()
+	//up-to-date
+	memStore.SetEvents("billing-service", "dev", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "dev", Version: "v1.4.0", DeployedAt: now, IsActive: true},
+	})
+	//mid-history
+	memStore.SetEvents("billing-service", "staging", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "staging", Version: "v1.2.0", DeployedAt: now, IsActive: true},
+	})
+	//oldest
+	memStore.SetEvents("billing-service", "production", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "production", Version: "v1.0.0", DeployedAt: now, IsActive: true},
+	})
+	//unlisted version falling back to CompareVersions
+	memStore.SetEvents("billing-service", "qa", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "qa", Version: "v1.2.5", DeployedAt: now, IsActive: true},
+	})
+
+	srv := NewServer(Deps{
+		Config: cfg,
+		Store:  memStore,
+	})
+
+	//default (omitted) must not include past_versions key
+	resDefault := callToolHTTP(t, srv, "", "get_deploy_queue", map[string]interface{}{
+		"service": "billing-service",
+	})
+	if resDefault.IsError {
+		t.Fatalf("get_deploy_queue default failed: %s", resDefault.Content[0].Text)
+	}
+	if strings.Contains(resDefault.Content[0].Text, `"past_versions"`) {
+		t.Fatalf("expected past_versions omitted by default, got:\n%s", resDefault.Content[0].Text)
+	}
+
+	//explicit include_past=false must also omit past_versions key
+	resFalse := callToolHTTP(t, srv, "", "get_deploy_queue", map[string]interface{}{
+		"service":      "billing-service",
+		"include_past": false,
+	})
+	if resFalse.IsError {
+		t.Fatalf("get_deploy_queue include_past=false failed: %s", resFalse.Content[0].Text)
+	}
+	if strings.Contains(resFalse.Content[0].Text, `"past_versions"`) {
+		t.Fatalf("expected past_versions omitted when include_past=false, got:\n%s", resFalse.Content[0].Text)
+	}
+
+	//include_past=true
+	resPast := callToolHTTP(t, srv, "", "get_deploy_queue", map[string]interface{}{
+		"service":      "billing-service",
+		"include_past": true,
+	})
+	if resPast.IsError {
+		t.Fatalf("get_deploy_queue include_past=true failed: %s", resPast.Content[0].Text)
+	}
+
+	var out struct {
+		Services []queueServiceView `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(resPast.Content[0].Text), &out); err != nil {
+		t.Fatalf("unmarshal get_deploy_queue output: %v", err)
+	}
+	if len(out.Services) != 1 {
+		t.Fatalf("expected 1 service, got %d", len(out.Services))
+	}
+
+	envs := out.Services[0].Environments
+
+	//staging (v1.2.0): queued=[v1.4.0, v1.3.0], past=[v1.1.0, v1.0.0]
+	staging := envs["staging"]
+	if len(staging.QueuedVersions) != 2 || staging.QueuedVersions[0].Version != "v1.4.0" || staging.QueuedVersions[1].Version != "v1.3.0" {
+		t.Fatalf("unexpected staging queued_versions: %+v", staging.QueuedVersions)
+	}
+	if staging.PastVersions == nil || len(*staging.PastVersions) != 2 || (*staging.PastVersions)[0].Version != "v1.1.0" || (*staging.PastVersions)[1].Version != "v1.0.0" {
+		t.Fatalf("unexpected staging past_versions: %+v", staging.PastVersions)
+	}
+
+	//dev (v1.4.0): queued=[], past=[v1.3.0, v1.2.0, v1.1.0, v1.0.0]
+	dev := envs["dev"]
+	if len(dev.QueuedVersions) != 0 {
+		t.Fatalf("expected empty queued_versions for dev, got %+v", dev.QueuedVersions)
+	}
+	if dev.PastVersions == nil || len(*dev.PastVersions) != 4 || (*dev.PastVersions)[0].Version != "v1.3.0" || (*dev.PastVersions)[3].Version != "v1.0.0" {
+		t.Fatalf("unexpected dev past_versions: %+v", dev.PastVersions)
+	}
+
+	//production (v1.0.0): past=[] (key present, non-nil empty slice)
+	prod := envs["production"]
+	if prod.PastVersions == nil || len(*prod.PastVersions) != 0 {
+		t.Fatalf("expected non-nil empty past_versions for oldest version, got %+v", prod.PastVersions)
+	}
+	var rawMap map[string]interface{}
+	_ = json.Unmarshal([]byte(resPast.Content[0].Text), &rawMap)
+	rawProd := rawMap["services"].([]interface{})[0].(map[string]interface{})["environments"].(map[string]interface{})["production"].(map[string]interface{})
+	if _, hasKey := rawProd["past_versions"]; !hasKey {
+		t.Fatalf("expected past_versions key present for oldest version when include_past=true")
+	}
+
+	//qa (unlisted v1.2.5): queued=[v1.4.0, v1.3.0], past=[v1.2.0, v1.1.0, v1.0.0]
+	qa := envs["qa"]
+	if len(qa.QueuedVersions) != 2 {
+		t.Fatalf("unexpected qa queued_versions: %+v", qa.QueuedVersions)
+	}
+	if qa.PastVersions == nil || len(*qa.PastVersions) != 3 || (*qa.PastVersions)[0].Version != "v1.2.0" || (*qa.PastVersions)[2].Version != "v1.0.0" {
+		t.Fatalf("unexpected qa past_versions: %+v", qa.PastVersions)
+	}
+}
+
+func TestGetVersionDiffIncludeFullMessages(t *testing.T) {
+	tmpDir := t.TempDir()
+	srcRepo := filepath.Join(tmpDir, "src-repo")
+	if err := os.MkdirAll(srcRepo, 0755); err != nil {
+		t.Fatalf("mkdir srcRepo: %v", err)
+	}
+
+	runGitCmd(t, srcRepo, "init", "-b", "main")
+	runGitCmd(t, srcRepo, "config", "user.email", "dev@example.com")
+	runGitCmd(t, srcRepo, "config", "user.name", "Dev")
+
+	if err := os.WriteFile(filepath.Join(srcRepo, "app.go"), []byte("package main\n// v1\n"), 0644); err != nil {
+		t.Fatalf("write v1: %v", err)
+	}
+	runGitCmd(t, srcRepo, "add", ".")
+	runGitCmd(t, srcRepo, "commit", "-m", "feat: initial v1.0.0")
+	runGitCmd(t, srcRepo, "tag", "v1.0.0")
+
+	if err := os.WriteFile(filepath.Join(srcRepo, "app.go"), []byte("package main\n// v1.1\n"), 0644); err != nil {
+		t.Fatalf("write v1.1: %v", err)
+	}
+	runGitCmd(t, srcRepo, "add", ".")
+	fullMsg := "feat: retry webhook deliveries (#21)\n\nAdds exponential backoff.\nEnsures idempotency key is preserved."
+	runGitCmd(t, srcRepo, "commit", "-m", fullMsg)
+	runGitCmd(t, srcRepo, "tag", "v1.1.0")
+
+	cfg := &config.Config{
+		Version:             "1",
+		EnvironmentPriority: []string{"staging"},
+		Services: map[string]*config.ServiceConfig{
+			"billing-service": {
+				DisplayName: "Billing Service",
+				Source: config.SourceConfig{
+					Type:       "git_tags",
+					Repository: srcRepo,
+				},
+				Context: config.ContextConfig{
+					Repo: srcRepo,
+				},
+				Environments: map[string]*config.EnvironmentConfig{
+					"staging": {Branch: "main"},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	memStore.SetEvents("billing-service", "staging", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "staging", Version: "v1.0.0", DeployedAt: time.Now().UTC(), IsActive: true},
+	})
+
+	idx, err := indexer.NewIndexer(cfg, memStore, filepath.Join(tmpDir, "clones"))
+	if err != nil {
+		t.Fatalf("NewIndexer: %v", err)
+	}
+
+	srv := NewServer(Deps{
+		Config:  cfg,
+		Store:   memStore,
+		Indexer: idx,
+	})
+
+	//default omits "message"
+	resDefault := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+		"service":    "billing-service",
+		"to_version": "v1.1.0",
+	})
+	if resDefault.IsError {
+		t.Fatalf("get_version_diff default failed: %s", resDefault.Content[0].Text)
+	}
+	if !strings.Contains(resDefault.Content[0].Text, `"subject": "feat: retry webhook deliveries (#21)"`) {
+		t.Fatalf("expected subject in default diff, got:\n%s", resDefault.Content[0].Text)
+	}
+	if strings.Contains(resDefault.Content[0].Text, `"message"`) {
+		t.Fatalf("expected message omitted by default, got:\n%s", resDefault.Content[0].Text)
+	}
+
+	//forward with include_full_messages=true
+	resFullFwd := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+		"service":               "billing-service",
+		"from_version":          "v1.0.0",
+		"to_version":            "v1.1.0",
+		"include_full_messages": true,
+	})
+	if resFullFwd.IsError {
+		t.Fatalf("get_version_diff full forward failed: %s", resFullFwd.Content[0].Text)
+	}
+	var fwdOut struct {
+		Diff struct {
+			IsRollback bool `json:"is_rollback"`
+			Commits    []struct {
+				Subject string `json:"subject"`
+				Message string `json:"message"`
+			} `json:"commits"`
+		} `json:"diff"`
+	}
+	if err := json.Unmarshal([]byte(resFullFwd.Content[0].Text), &fwdOut); err != nil {
+		t.Fatalf("unmarshal full forward diff: %v", err)
+	}
+	if fwdOut.Diff.IsRollback || len(fwdOut.Diff.Commits) != 1 {
+		t.Fatalf("unexpected forward diff: %+v", fwdOut)
+	}
+	if fwdOut.Diff.Commits[0].Subject != "feat: retry webhook deliveries (#21)" || fwdOut.Diff.Commits[0].Message != fullMsg {
+		t.Fatalf("unexpected forward commit: %+v", fwdOut.Diff.Commits[0])
+	}
+
+	//rollback with include_full_messages=true
+	resFullRev := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+		"service":               "billing-service",
+		"from_version":          "v1.1.0",
+		"to_version":            "v1.0.0",
+		"include_full_messages": true,
+	})
+	if resFullRev.IsError {
+		t.Fatalf("get_version_diff full reverse failed: %s", resFullRev.Content[0].Text)
+	}
+	var revOut struct {
+		Diff struct {
+			IsRollback bool `json:"is_rollback"`
+			Commits    []struct {
+				Subject string `json:"subject"`
+				Message string `json:"message"`
+			} `json:"commits"`
+		} `json:"diff"`
+	}
+	if err := json.Unmarshal([]byte(resFullRev.Content[0].Text), &revOut); err != nil {
+		t.Fatalf("unmarshal full reverse diff: %v", err)
+	}
+	if !revOut.Diff.IsRollback || len(revOut.Diff.Commits) != 1 {
+		t.Fatalf("unexpected reverse diff: %+v", revOut)
+	}
+	if revOut.Diff.Commits[0].Message != fullMsg {
+		t.Fatalf("unexpected reverse commit message: %+v", revOut.Diff.Commits[0])
+	}
+}
+
+func TestGetDeployedTargetPathsAndMismatch(t *testing.T) {
+	cfg := &config.Config{
+		Version:             "1",
+		EnvironmentPriority: []string{"staging"},
+		Services: map[string]*config.ServiceConfig{
+			"hermes": {
+				DisplayName: "Hermes",
+				Environments: map[string]*config.EnvironmentConfig{
+					"staging": {
+						Branch: "main",
+						Target: config.TargetConfig{
+							File:  "kustomization.yaml",
+							Paths: []string{"$.app.tag", "$.worker.tag"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	memStore.SetEvents("hermes", "staging", []store.DeploymentEvent{
+		{Service: "hermes", Environment: "staging", Version: "v1.2.0", DeployedAt: time.Now().UTC(), IsActive: true},
+	})
+	memStore.SetTargetMismatch("hermes", "staging", &store.TargetMismatch{
+		Expected: "v1.2.0",
+		Values: []store.TargetValue{
+			{Path: "$.app.tag", Value: "v1.2.0"},
+			{Path: "$.worker.tag", Value: "v1.0.0"},
+		},
+	})
+
+	srv := NewServer(Deps{
+		Config: cfg,
+		Store:  memStore,
+	})
+
+	res := callToolHTTP(t, srv, "", "get_deployed", map[string]interface{}{
+		"service": "hermes",
+	})
+	if res.IsError {
+		t.Fatalf("get_deployed failed: %s", res.Content[0].Text)
+	}
+
+	var out struct {
+		Services []deployedServiceView `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+		t.Fatalf("unmarshal get_deployed: %v", err)
+	}
+	envView := out.Services[0].Environments["staging"]
+	if envView.TargetPath != "$.app.tag" {
+		t.Errorf("expected TargetPath $.app.tag, got %q", envView.TargetPath)
+	}
+	if len(envView.TargetPaths) != 2 || envView.TargetPaths[1] != "$.worker.tag" {
+		t.Errorf("expected TargetPaths [$.app.tag $.worker.tag], got %+v", envView.TargetPaths)
+	}
+	if envView.TargetMismatch == nil || envView.TargetMismatch.Expected != "v1.2.0" || len(envView.TargetMismatch.Values) != 2 {
+		t.Errorf("expected TargetMismatch in get_deployed, got %+v", envView.TargetMismatch)
+	}
+}
+
 func callToolHTTP(t *testing.T, srv *Server, token string, name string, args map[string]interface{}) CallToolResult {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]interface{}{

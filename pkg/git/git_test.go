@@ -257,3 +257,78 @@ func TestGetVersionDiff_WithTagPrefix(t *testing.T) {
 		t.Fatalf("expected 1 commit with image refs, got %d", len(diffImage.Commits))
 	}
 }
+
+func TestGetVersionDiff_FullMessages(t *testing.T) {
+	tmpDir := t.TempDir()
+	exec.Command("git", "-C", tmpDir, "init").Run()
+	exec.Command("git", "-C", tmpDir, "config", "user.email", "test@test.com").Run()
+	exec.Command("git", "-C", tmpDir, "config", "user.name", "Test").Run()
+
+	f := filepath.Join(tmpDir, "app.txt")
+	os.WriteFile(f, []byte("v1"), 0644)
+	exec.Command("git", "-C", tmpDir, "add", ".").Run()
+	exec.Command("git", "-C", tmpDir, "commit", "-m", "chore: initial v1.0.0").Run()
+	exec.Command("git", "-C", tmpDir, "tag", "v1.0.0").Run()
+
+	os.WriteFile(f, []byte("v1.1"), 0644)
+	exec.Command("git", "-C", tmpDir, "add", ".").Run()
+	msg1 := "feat: add multi-line feature\n\nDetailed explanation line 1.\nFixes #42"
+	exec.Command("git", "-C", tmpDir, "commit", "-m", msg1).Run()
+
+	os.WriteFile(f, []byte("v2"), 0644)
+	exec.Command("git", "-C", tmpDir, "add", ".").Run()
+	msg2 := "fix: handle edge case (#15)\n\nSecond commit body with\ttabs and\nmultiple lines."
+	exec.Command("git", "-C", tmpDir, "commit", "-m", msg2).Run()
+	exec.Command("git", "-C", tmpDir, "tag", "v2.0.0").Run()
+
+	//default behavior omits full Message
+	defaultDiff, err := GetVersionDiffWithOptions(context.Background(), tmpDir, "v1.0.0", "v2.0.0", VersionDiffOptions{})
+	if err != nil {
+		t.Fatalf("unexpected default diff error: %v", err)
+	}
+	if len(defaultDiff.Commits) != 2 {
+		t.Fatalf("expected 2 commits, got %d", len(defaultDiff.Commits))
+	}
+	for _, c := range defaultDiff.Commits {
+		if c.Message != "" {
+			t.Errorf("expected empty Message by default, got %q", c.Message)
+		}
+	}
+
+	//forward diff with IncludeFullMessages=true
+	fullFwd, err := GetVersionDiffWithOptions(context.Background(), tmpDir, "v1.0.0", "v2.0.0", VersionDiffOptions{
+		IncludeFullMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected full forward diff error: %v", err)
+	}
+	if fullFwd.IsRollback {
+		t.Errorf("expected IsRollback=false for forward diff")
+	}
+	if len(fullFwd.Commits) != 2 {
+		t.Fatalf("expected 2 commits in full forward diff, got %d", len(fullFwd.Commits))
+	}
+	if fullFwd.Commits[0].Subject != "fix: handle edge case (#15)" || fullFwd.Commits[0].Message != msg2 {
+		t.Errorf("unexpected commit[0]: subject=%q message=%q", fullFwd.Commits[0].Subject, fullFwd.Commits[0].Message)
+	}
+	if fullFwd.Commits[1].Subject != "feat: add multi-line feature" || fullFwd.Commits[1].Message != msg1 {
+		t.Errorf("unexpected commit[1]: subject=%q message=%q", fullFwd.Commits[1].Subject, fullFwd.Commits[1].Message)
+	}
+
+	//reverse/rollback diff with IncludeFullMessages=true
+	fullRev, err := GetVersionDiffWithOptions(context.Background(), tmpDir, "v2.0.0", "v1.0.0", VersionDiffOptions{
+		IncludeFullMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected full reverse diff error: %v", err)
+	}
+	if !fullRev.IsRollback {
+		t.Errorf("expected IsRollback=true for reverse diff")
+	}
+	if len(fullRev.Commits) != 2 {
+		t.Fatalf("expected 2 commits in full reverse diff, got %d", len(fullRev.Commits))
+	}
+	if fullRev.Commits[0].Message != msg2 || fullRev.Commits[1].Message != msg1 {
+		t.Errorf("unexpected rollback commit messages: %+v", fullRev.Commits)
+	}
+}
