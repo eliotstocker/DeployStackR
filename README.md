@@ -6,7 +6,7 @@
 
 **ArgoCD is for Kubernetes. DeployStackr is for Humans.**
 
-The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. Safely bump image tags in Git with 1 click, preview exact commit diffs, and inspect audit tenure with zero database overhead.
+The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. Safely bump version strings or image tags in any YAML or JSON file in Git with 1 click, preview exact commit diffs, and inspect audit tenure with zero database overhead.
 
 [Live Demo](https://deploystac.kr/demo/) | [Website](https://deploystac.kr)
 
@@ -22,13 +22,40 @@ The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. 
 
 ## Features
 
-* **AST-Preserving Mutator:** Updates target image tags in Helm `values.yaml` or JSON manifests without wiping comments, indentation, or key ordering.
+* **AST-Preserving Mutator:** Updates version strings or image tags in any YAML (including multi-document) or JSON file without wiping comments, indentation, or key ordering—with support for JSONPath filters, wildcards, and multiple target paths per file.
 * **Instant Commit & File Diffs:** Inspect exact Git commits and line-by-line diffs between what is running live and what you are about to promote.
 * **Deployment Status Dots:** Colored dots show active environments, pulsing rings show open promotion PRs, and grey dots let you inspect previous release lifespans.
 * **1-Click Rollbacks:** Review the last 5 versions on any environment and revert with one click.
 * **Embeddable Widget:** Drop a compact promotion switch into Backstage, Notion, Confluence, or internal dashboards via `/embed/<service>`.
 * **Built-in MCP Server:** Streamable HTTP at `/mcp` (or `/api/mcp`) so AI agents can inspect promotion state and trigger promotions using your GitHub token RBAC.
 * **Single Self-Contained Binary:** Go binary with an embedded Svelte 5 UI. Zero Redis, zero database, zero runtime dependencies.
+
+---
+
+## Supported Config Targets
+
+DeployStackr is platform- and orchestrator-agnostic. As a GitOps version promotion trigger, it works with **any YAML or JSON config file** in Git whose versions are reconciled downstream by ArgoCD, Flux, Terraform/CloudFormation, or CI/CD pipelines.
+
+| Config Type | Example File | Example `target.path` |
+| :--- | :--- | :--- |
+| **Kubernetes Manifests** (`Deployment`, `StatefulSet`, `CronJob`) | `deployment.yaml` | `$.spec.template.spec.containers[?@.name == 'api'].image` |
+| **Helm Values** | `values.yaml` | `$.image.tag` |
+| **Helm Chart Versions** (`Chart.yaml`, Flux `HelmRelease`) | `Chart.yaml` / `helmrelease.yaml` | `$.dependencies[?@.name == 'api'].version` or `$.spec.chart.spec.version` |
+| **ArgoCD Applications** | `application.yaml` | `$.spec.source.targetRevision` (or `$.spec.sources[?@.chart == 'api'].targetRevision`) |
+| **Kustomize** | `kustomization.yaml` | `$.images[?@.name == 'ghcr.io/org/api'].newTag` |
+| **AWS ECS / Fargate** (Task Definition JSON or CloudFormation YAML) | `taskdef.json` / `template.yaml` | `$.containerDefinitions[?@.name == 'api'].image` or `$.Resources.TaskDef.Properties.ContainerDefinitions[?@.Name == 'api'].Image` |
+| **AWS Lambda** (Container Images / Template Parameters in CloudFormation/SAM) | `template.yaml` | `$.Resources.MyFn.Properties.Code.ImageUri` or `$.Parameters.AppVersion.Default` |
+| **Docker Compose** | `compose.yaml` | `$.services.api.image` |
+
+**Multiple targets & multi-match selectors:** If a filter (`[?...]`) or wildcard (`[*]`) matches multiple entries—or if you specify `target.paths` for several fields in one file—DeployStackr bumps every matching value together. The UI displays the first target's version and flags a misalignment warning if the values diverge:
+
+```yaml
+target:
+  file: "kustomization.yaml"
+  paths:
+    - "$.images[?@.name == 'ghcr.io/org/api'].newTag"
+    - "$.images[?@.name == 'ghcr.io/org/worker'].newTag"
+```
 
 ---
 
