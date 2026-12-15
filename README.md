@@ -8,6 +8,9 @@
 
 The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. Safely bump version strings or image tags in any YAML or JSON file in Git with 1 click, preview exact commit diffs, and inspect audit tenure with zero database overhead.
 
+> **Note on Creation & AI Assistance:**  
+> The idea, problem definition, and architectural direction behind `DeployStackr` were conceived, designed, and guided by human engineers. The underlying implementation, unit/E2E test suites, deployment manifests, and documentation were developed with strong assistance and augmentation from AI. All code is reviewed by humans before release.
+
 [Live Demo](https://deploystac.kr/demo/) | [Website](https://deploystac.kr)
 
 ---
