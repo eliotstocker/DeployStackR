@@ -498,12 +498,17 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 				repo = s.cfg.GitOps.Repo
 			}
 
+			targetPaths := envCfg.Target.GetPaths()
 			view := store.EnvironmentView{
-				Repo:          repo,
-				WriteStrategy: envCfg.WriteStrategy.Mode,
-				TargetFile:    envCfg.Target.File,
-				TargetPath:    envCfg.Target.Path,
-				RecentEvents:  recentEvts,
+				Repo:           repo,
+				WriteStrategy:  envCfg.WriteStrategy.Mode,
+				TargetFile:     envCfg.Target.File,
+				TargetPath:     envCfg.Target.PrimaryPath(),
+				TargetMismatch: s.store.GetTargetMismatch(svcName, envName),
+				RecentEvents:   recentEvts,
+			}
+			if len(targetPaths) > 1 {
+				view.TargetPaths = targetPaths
 			}
 
 			if activeEvt != nil {

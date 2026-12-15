@@ -125,10 +125,39 @@ type EnvironmentConfig struct {
 	StatusCheck   *StatusCheckConfig  `yaml:"status_check,omitempty" json:"status_check,omitempty"`
 }
 
-// TargetConfig specifies the file and path selector to mutate.
+// TargetConfig specifies the file and path selector(s) to mutate.
 type TargetConfig struct {
-	File string `yaml:"file" json:"file"`
-	Path string `yaml:"path" json:"path"` // e.g. "$.image.tag" or "$.spec.template.spec.containers[0].image"
+	File  string   `yaml:"file" json:"file"`
+	Path  string   `yaml:"path,omitempty" json:"path,omitempty"`   // e.g. "$.image.tag" or "$.spec.template.spec.containers[0].image"
+	Paths []string `yaml:"paths,omitempty" json:"paths,omitempty"` // optional multiple path selectors within the same file
+}
+
+// GetPaths returns unique trimmed non-empty target paths, keeping Path first when set.
+func (t TargetConfig) GetPaths() []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		p := strings.TrimSpace(raw)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	add(t.Path)
+	for _, p := range t.Paths {
+		add(p)
+	}
+	return out
+}
+
+// PrimaryPath returns the first configured target path, or empty string if none.
+func (t TargetConfig) PrimaryPath() string {
+	paths := t.GetPaths()
+	if len(paths) < 1 {
+		return ""
+	}
+	return paths[0]
 }
 
 // WriteStrategy specifies whether promotions are direct commits or Pull Requests.

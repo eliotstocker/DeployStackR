@@ -1,7 +1,11 @@
 package deployer
 
 import (
+	"strings"
 	"testing"
+
+	"deploystackr/pkg/ast"
+	"deploystackr/pkg/config"
 )
 
 func TestComputeNewTargetValue(t *testing.T) {
@@ -60,5 +64,60 @@ func TestComputeNewTargetValue(t *testing.T) {
 		if got != tc.expected {
 			t.Errorf("computeNewTargetValue(%q, %q, %q) = %q; expected %q", tc.oldVal, tc.path, tc.targetVersion, got, tc.expected)
 		}
+	}
+}
+
+func TestMutateTargetFile_MultiplePathsAndMultiMatch(t *testing.T) {
+	origYAML := `app:
+  tag: v1.0.0
+worker:
+  image: ghcr.io/org/worker:v0.9.0
+`
+	target := config.TargetConfig{
+		File: "values.yaml",
+		Paths: []string{
+			"$.app.tag",
+			"$.worker.image",
+		},
+	}
+
+	mutated, oldPrimary, err := mutateTargetFile([]byte(origYAML), target, "v1.2.0")
+	if err != nil {
+		t.Fatalf("mutateTargetFile multi-path failed: %v", err)
+	}
+	if oldPrimary != "v1.0.0" {
+		t.Errorf("expected oldPrimary v1.0.0, got %q", oldPrimary)
+	}
+	out := string(mutated)
+	if !strings.Contains(out, "tag: v1.2.0") {
+		t.Errorf("expected app.tag updated to v1.2.0, got:\n%s", out)
+	}
+	if !strings.Contains(out, "image: ghcr.io/org/worker:v1.2.0") {
+		t.Errorf("expected worker.image updated to ghcr.io/org/worker:v1.2.0, got:\n%s", out)
+	}
+
+	kustomizeYAML := `images:
+  - name: nousresearch/hermes-agent
+    newTag: v1.0.0
+  - name: nousresearch/hermes-agent
+    newTag: v0.8.0
+`
+	filterTarget := config.TargetConfig{
+		File: "kustomization.yaml",
+		Path: "$.images[?@.name == 'nousresearch/hermes-agent'].newTag",
+	}
+	mutatedFilter, oldFilter, err := mutateTargetFile([]byte(kustomizeYAML), filterTarget, "v1.3.0")
+	if err != nil {
+		t.Fatalf("mutateTargetFile multi-match failed: %v", err)
+	}
+	if oldFilter != "v1.0.0" {
+		t.Errorf("expected oldFilter v1.0.0, got %q", oldFilter)
+	}
+	vals, err := ast.ExtractValues(mutatedFilter, "kustomization.yaml", filterTarget.Path)
+	if err != nil {
+		t.Fatalf("ExtractValues failed: %v", err)
+	}
+	if len(vals) != 2 || vals[0] != "v1.3.0" || vals[1] != "v1.3.0" {
+		t.Fatalf("expected all filter matches updated to v1.3.0, got %+v", vals)
 	}
 }

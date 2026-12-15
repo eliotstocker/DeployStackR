@@ -41,20 +41,34 @@ type PendingPR struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+// TargetValue represents a single resolved target selector and its current value.
+type TargetValue struct {
+	Path  string `json:"path"`
+	Value string `json:"value"`
+}
+
+// TargetMismatch records out-of-sync values across multiple targets or multi-match selectors.
+type TargetMismatch struct {
+	Expected string        `json:"expected"`
+	Values   []TargetValue `json:"values"`
+}
+
 // EnvironmentView provides the current declared intent for an environment.
 type EnvironmentView struct {
-	Repo          string            `json:"repo,omitempty"`
-	ActiveVersion string            `json:"active_version"`
-	LastDeployed  *time.Time        `json:"last_deployed,omitempty"`
-	DeployedBy    string            `json:"deployed_by,omitempty"`
-	CommitSHA     string            `json:"commit_sha,omitempty"`
-	PRNumber      int               `json:"pr_number,omitempty"`
-	WriteStrategy string            `json:"write_strategy"`
-	TargetFile    string            `json:"target_file"`
-	TargetPath    string            `json:"target_path"`
-	RecentEvents  []DeploymentEvent `json:"recent_events,omitempty"`
-	PendingPR     *PendingPR        `json:"pending_pr,omitempty"`
-	ClusterStatus *cluster.Status   `json:"cluster_status,omitempty"`
+	Repo           string            `json:"repo,omitempty"`
+	ActiveVersion  string            `json:"active_version"`
+	LastDeployed   *time.Time        `json:"last_deployed,omitempty"`
+	DeployedBy     string            `json:"deployed_by,omitempty"`
+	CommitSHA      string            `json:"commit_sha,omitempty"`
+	PRNumber       int               `json:"pr_number,omitempty"`
+	WriteStrategy  string            `json:"write_strategy"`
+	TargetFile     string            `json:"target_file"`
+	TargetPath     string            `json:"target_path"`
+	TargetPaths    []string          `json:"target_paths,omitempty"`
+	TargetMismatch *TargetMismatch   `json:"target_mismatch,omitempty"`
+	RecentEvents   []DeploymentEvent `json:"recent_events,omitempty"`
+	PendingPR      *PendingPR        `json:"pending_pr,omitempty"`
+	ClusterStatus  *cluster.Status   `json:"cluster_status,omitempty"`
 }
 
 // MemoryStore is the thread-safe in-memory cache for deployment events and active versions.
@@ -64,6 +78,7 @@ type MemoryStore struct {
 	events     map[string]map[string][]DeploymentEvent
 	pendingPRs map[string]map[string]*PendingPR
 	versions   map[string][]string
+	mismatches map[string]map[string]*TargetMismatch
 }
 
 // NewMemoryStore initializes an empty in-memory store.
@@ -72,6 +87,7 @@ func NewMemoryStore() *MemoryStore {
 		events:     make(map[string]map[string][]DeploymentEvent),
 		pendingPRs: make(map[string]map[string]*PendingPR),
 		versions:   make(map[string][]string),
+		mismatches: make(map[string]map[string]*TargetMismatch),
 	}
 }
 
@@ -184,6 +200,50 @@ func (s *MemoryStore) GetAllPendingPRs() []*PendingPR {
 	return list
 }
 
+// SetTargetMismatch records or clears target value misalignment for an environment.
+func (s *MemoryStore) SetTargetMismatch(service, env string, mismatch *TargetMismatch) {
+	s.Lock()
+	defer s.Unlock()
+
+	if mismatch == nil {
+		if envMap, ok := s.mismatches[service]; ok {
+			delete(envMap, env)
+		}
+		return
+	}
+
+	if _, ok := s.mismatches[service]; !ok {
+		s.mismatches[service] = make(map[string]*TargetMismatch)
+	}
+	copied := &TargetMismatch{
+		Expected: mismatch.Expected,
+		Values:   make([]TargetValue, len(mismatch.Values)),
+	}
+	copy(copied.Values, mismatch.Values)
+	s.mismatches[service][env] = copied
+}
+
+// GetTargetMismatch returns a copy of any recorded target mismatch for an environment.
+func (s *MemoryStore) GetTargetMismatch(service, env string) *TargetMismatch {
+	s.RLock()
+	defer s.RUnlock()
+
+	envMap, ok := s.mismatches[service]
+	if !ok {
+		return nil
+	}
+	m, exists := envMap[env]
+	if !exists || m == nil {
+		return nil
+	}
+	copied := &TargetMismatch{
+		Expected: m.Expected,
+		Values:   make([]TargetValue, len(m.Values)),
+	}
+	copy(copied.Values, m.Values)
+	return copied
+}
+
 // DeleteService removes cached events and pending PRs for a service.
 func (s *MemoryStore) DeleteService(service string) {
 	s.Lock()
@@ -191,6 +251,7 @@ func (s *MemoryStore) DeleteService(service string) {
 
 	delete(s.events, service)
 	delete(s.pendingPRs, service)
+	delete(s.mismatches, service)
 }
 
 // SetEvents safely updates the deployment events for a service environment.

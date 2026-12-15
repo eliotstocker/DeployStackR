@@ -239,7 +239,13 @@
                 <polyline points="14 2 14 8 20 8"/>
               </svg>{activeEnvView?.target_file || 'manifest'}
             </span>
-            <code class="path-tag">{activeEnvView?.target_path || 'path'}</code>
+            {#if activeEnvView?.target_paths && activeEnvView.target_paths.length > 1}
+              {#each activeEnvView.target_paths as tp}
+                <code class="path-tag">{tp}</code>
+              {/each}
+            {:else}
+              <code class="path-tag">{activeEnvView?.target_path || 'path'}</code>
+            {/if}
             <span class="strategy-badge" class:pr={defaultStrategy === 'pull_request'}>
               {defaultStrategy === 'pull_request' ? 'Pull Request' : 'Direct Commit'}
             </span>
@@ -272,10 +278,12 @@
         <button
           class="primary-btn"
           onclick={handlePromote}
-          disabled={submitting || !selectedVersion || selectedVersion === currentActiveVersion}
+          disabled={submitting || !selectedVersion || (selectedVersion === currentActiveVersion && !activeEnvView?.target_mismatch)}
         >
           {#if submitting}
             <span class="spinner-small"></span> Mutating & Deploying...
+          {:else if selectedVersion === currentActiveVersion && activeEnvView?.target_mismatch}
+            {defaultStrategy === 'pull_request' ? 'Create Re-align PR' : 'Re-align Targets'}
           {:else if defaultStrategy === 'pull_request'}
             Create Pull Request
           {:else}

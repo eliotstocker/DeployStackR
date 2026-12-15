@@ -1141,6 +1141,68 @@ func TestGetVersionDiffIncludeFullMessages(t *testing.T) {
 	}
 }
 
+func TestGetDeployedTargetPathsAndMismatch(t *testing.T) {
+	cfg := &config.Config{
+		Version:             "1",
+		EnvironmentPriority: []string{"staging"},
+		Services: map[string]*config.ServiceConfig{
+			"hermes": {
+				DisplayName: "Hermes",
+				Environments: map[string]*config.EnvironmentConfig{
+					"staging": {
+						Branch: "main",
+						Target: config.TargetConfig{
+							File:  "kustomization.yaml",
+							Paths: []string{"$.app.tag", "$.worker.tag"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	memStore.SetEvents("hermes", "staging", []store.DeploymentEvent{
+		{Service: "hermes", Environment: "staging", Version: "v1.2.0", DeployedAt: time.Now().UTC(), IsActive: true},
+	})
+	memStore.SetTargetMismatch("hermes", "staging", &store.TargetMismatch{
+		Expected: "v1.2.0",
+		Values: []store.TargetValue{
+			{Path: "$.app.tag", Value: "v1.2.0"},
+			{Path: "$.worker.tag", Value: "v1.0.0"},
+		},
+	})
+
+	srv := NewServer(Deps{
+		Config: cfg,
+		Store:  memStore,
+	})
+
+	res := callToolHTTP(t, srv, "", "get_deployed", map[string]interface{}{
+		"service": "hermes",
+	})
+	if res.IsError {
+		t.Fatalf("get_deployed failed: %s", res.Content[0].Text)
+	}
+
+	var out struct {
+		Services []deployedServiceView `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+		t.Fatalf("unmarshal get_deployed: %v", err)
+	}
+	envView := out.Services[0].Environments["staging"]
+	if envView.TargetPath != "$.app.tag" {
+		t.Errorf("expected TargetPath $.app.tag, got %q", envView.TargetPath)
+	}
+	if len(envView.TargetPaths) != 2 || envView.TargetPaths[1] != "$.worker.tag" {
+		t.Errorf("expected TargetPaths [$.app.tag $.worker.tag], got %+v", envView.TargetPaths)
+	}
+	if envView.TargetMismatch == nil || envView.TargetMismatch.Expected != "v1.2.0" || len(envView.TargetMismatch.Values) != 2 {
+		t.Errorf("expected TargetMismatch in get_deployed, got %+v", envView.TargetMismatch)
+	}
+}
+
 func callToolHTTP(t *testing.T, srv *Server, token string, name string, args map[string]interface{}) CallToolResult {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]interface{}{

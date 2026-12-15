@@ -490,6 +490,8 @@ type deployedEnvView struct {
 	WriteStrategy    string                  `json:"write_strategy"`
 	TargetFile       string                  `json:"target_file"`
 	TargetPath       string                  `json:"target_path"`
+	TargetPaths      []string                `json:"target_paths,omitempty"`
+	TargetMismatch   *store.TargetMismatch   `json:"target_mismatch,omitempty"`
 	PendingPR        *store.PendingPR        `json:"pending_pr,omitempty"`
 	ClusterStatus    *cluster.Status         `json:"cluster_status,omitempty"`
 	CanDeploy        bool                    `json:"can_deploy"`
@@ -584,13 +586,20 @@ func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) Cal
 				repo = defaultGitOpsRepo
 			}
 
+			targetPaths := envCfg.Target.GetPaths()
 			view := deployedEnvView{
 				Repo:          repo,
 				Branch:        envCfg.Branch,
 				WriteStrategy: envCfg.WriteStrategy.Mode,
 				TargetFile:    envCfg.Target.File,
-				TargetPath:    envCfg.Target.Path,
+				TargetPath:    envCfg.Target.PrimaryPath(),
 				RecentEvents:  recentEvts,
+			}
+			if len(targetPaths) > 1 {
+				view.TargetPaths = targetPaths
+			}
+			if s.deps.Store != nil {
+				view.TargetMismatch = s.deps.Store.GetTargetMismatch(svc.Name, envName)
 			}
 
 			if activeEvt != nil {

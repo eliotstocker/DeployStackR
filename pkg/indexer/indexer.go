@@ -236,6 +236,12 @@ func (idx *Indexer) indexEnvironment(ctx context.Context, serviceName, envName s
 		return fmt.Errorf("clone or fetch %s: %w", repoURL, err)
 	}
 
+	paths := envCfg.Target.GetPaths()
+	if len(paths) < 1 {
+		return nil
+	}
+	primaryPath := paths[0]
+
 	// Retrieve commits modifying target file
 	commits, err := git.LogFileCommits(ctx, repoDir, envCfg.Branch, envCfg.Target.File)
 	if err != nil {
@@ -243,6 +249,7 @@ func (idx *Indexer) indexEnvironment(ctx context.Context, serviceName, envName s
 	}
 
 	if len(commits) == 0 {
+		idx.store.SetTargetMismatch(serviceName, envName, nil)
 		return nil
 	}
 
@@ -254,6 +261,7 @@ func (idx *Indexer) indexEnvironment(ctx context.Context, serviceName, envName s
 
 	var rawEvents []rawEvent
 	lastVal := ""
+	var latestContent []byte
 
 	for i := len(commits) - 1; i >= 0; i-- {
 		c := commits[i]
@@ -261,8 +269,11 @@ func (idx *Indexer) indexEnvironment(ctx context.Context, serviceName, envName s
 		if err != nil {
 			continue
 		}
+		if i == 0 {
+			latestContent = content
+		}
 
-		val, err := ast.ExtractValue(content, envCfg.Target.File, envCfg.Target.Path)
+		val, err := ast.ExtractValue(content, envCfg.Target.File, primaryPath)
 		if err != nil {
 			continue
 		}
@@ -275,6 +286,12 @@ func (idx *Indexer) indexEnvironment(ctx context.Context, serviceName, envName s
 			})
 			lastVal = val
 		}
+	}
+
+	if len(latestContent) > 0 {
+		idx.store.SetTargetMismatch(serviceName, envName, evaluateTargetAlignment(latestContent, envCfg.Target.File, paths))
+	} else {
+		idx.store.SetTargetMismatch(serviceName, envName, nil)
 	}
 
 	if len(rawEvents) == 0 {
@@ -353,6 +370,70 @@ func sanitizeVersion(v string) string {
 		return v[1 : len(v)-1]
 	}
 	return v
+}
+
+func evaluateTargetAlignment(content []byte, filename string, paths []string) *store.TargetMismatch {
+	if len(paths) < 1 {
+		return nil
+	}
+
+	var allValues []store.TargetValue
+	for _, p := range paths {
+		vals, err := ast.ExtractValues(content, filename, p)
+		if err != nil || len(vals) < 1 {
+			allValues = append(allValues, store.TargetValue{
+				Path:  p,
+				Value: "<missing>",
+			})
+			continue
+		}
+		for idx, v := range vals {
+			clean := sanitizeVersion(v)
+			label := p
+			if len(vals) > 1 {
+				label = fmt.Sprintf("%s[%d]", p, idx)
+			}
+			allValues = append(allValues, store.TargetValue{
+				Path:  label,
+				Value: clean,
+			})
+		}
+	}
+
+	if len(allValues) <= 1 {
+		return nil
+	}
+
+	expectedNorm := normalizeTargetTag(allValues[0].Value)
+	misaligned := allValues[0].Value == "<missing>"
+	if !misaligned {
+		for _, tv := range allValues[1:] {
+			if tv.Value == "<missing>" || normalizeTargetTag(tv.Value) != expectedNorm {
+				misaligned = true
+				break
+			}
+		}
+	}
+	if !misaligned {
+		return nil
+	}
+
+	return &store.TargetMismatch{
+		Expected: allValues[0].Value,
+		Values:   allValues,
+	}
+}
+
+func normalizeTargetTag(val string) string {
+	v := strings.TrimSpace(val)
+	if idx := strings.Index(v, "@"); idx > -1 {
+		v = v[:idx]
+	}
+	slashIdx := strings.LastIndex(v, "/")
+	if colonIdx := strings.LastIndex(v, ":"); colonIdx > -1 && colonIdx > slashIdx {
+		v = v[colonIdx+1:]
+	}
+	return strings.TrimPrefix(v, "v")
 }
 
 // discoverOpenPRs queries GitOps and deployment repositories for open pull requests and recovers/reconciles them in the store.

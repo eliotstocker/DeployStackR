@@ -269,3 +269,41 @@ func TestSyncInRepoServices_Prune(t *testing.T) {
 		t.Errorf("expected base-service to be preserved")
 	}
 }
+
+func TestTargetConfigGetPathsAndPrimaryPath(t *testing.T) {
+	single := TargetConfig{File: "values.yaml", Path: "$.image.tag"}
+	if got := single.GetPaths(); len(got) != 1 || got[0] != "$.image.tag" {
+		t.Errorf("single path GetPaths = %v", got)
+	}
+	if got := single.PrimaryPath(); got != "$.image.tag" {
+		t.Errorf("single path PrimaryPath = %q", got)
+	}
+
+	multi := TargetConfig{
+		File:  "values.yaml",
+		Paths: []string{" $.app.tag ", "$.worker.image", "$.app.tag"},
+	}
+	if got := multi.GetPaths(); len(got) != 2 || got[0] != "$.app.tag" || got[1] != "$.worker.image" {
+		t.Errorf("multi paths GetPaths = %v", got)
+	}
+	if got := multi.PrimaryPath(); got != "$.app.tag" {
+		t.Errorf("multi paths PrimaryPath = %q", got)
+	}
+
+	both := TargetConfig{
+		File:  "values.yaml",
+		Path:  "$.primary.tag",
+		Paths: []string{"$.primary.tag", "$.secondary.tag"},
+	}
+	if got := both.GetPaths(); len(got) != 2 || got[0] != "$.primary.tag" || got[1] != "$.secondary.tag" {
+		t.Errorf("both GetPaths = %v", got)
+	}
+
+	empty := TargetConfig{File: "values.yaml"}
+	if got := empty.GetPaths(); len(got) != 0 {
+		t.Errorf("empty GetPaths = %v", got)
+	}
+	if got := empty.PrimaryPath(); got != "" {
+		t.Errorf("empty PrimaryPath = %q", got)
+	}
+}

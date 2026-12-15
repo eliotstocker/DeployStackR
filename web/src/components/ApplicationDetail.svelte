@@ -8,6 +8,7 @@
     ChangelogDiff,
     ClusterStatus,
     EnvironmentView,
+    TargetMismatch,
   } from "../types";
   import ChangelogModal from "./ChangelogModal.svelte";
   import DiffViewer from "./DiffViewer.svelte";
@@ -43,6 +44,11 @@
     onPromote,
     onSync,
   }: Props = $props();
+
+  function formatMismatchTooltip(m: TargetMismatch): string {
+    const lines = m.values.map(v => `${v.path}: ${v.value}`);
+    return `Target values are not aligned:\n${lines.join('\n')}`;
+  }
 
   const PAGE_SIZE = 25;
   type VersionSortMode = 'published' | 'version';
@@ -1237,6 +1243,29 @@
             {/if}
             {#if envView.pr_number}
               <span class="pr-pill">#{envView.pr_number}</span>
+            {/if}
+            {#if envView.target_mismatch}
+              <span
+                class="mismatch-pill"
+                title={formatMismatchTooltip(envView.target_mismatch)}
+              >
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                  <line x1="12" y1="9" x2="12" y2="13"></line>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <span>Targets misaligned</span>
+              </span>
             {/if}
             {#if envView.pending_pr}
               {#if envView.pending_pr.pr_url}
@@ -4169,6 +4198,26 @@
   }
 
   :global(html.dark) .pending-pill {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.15);
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+
+  .mismatch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: #b45309;
+    background: #fef3c7;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    cursor: help;
+  }
+
+  :global(html.dark) .mismatch-pill {
     color: #fbbf24;
     background: rgba(245, 158, 11, 0.15);
     border-color: rgba(245, 158, 11, 0.35);

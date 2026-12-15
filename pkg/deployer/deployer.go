@@ -179,10 +179,7 @@ func (d *DirectCommitDeployer) Promote(ctx context.Context, req PromotionRequest
 		return nil, fmt.Errorf("read target file %s: %w", d.envCfg.Target.File, err)
 	}
 
-	oldVal, _ := ast.ExtractValue(content, d.envCfg.Target.File, d.envCfg.Target.Path)
-	newVal := computeNewTargetValue(oldVal, d.envCfg.Target.Path, req.TargetVersion)
-
-	mutated, err := ast.MutateContent(content, d.envCfg.Target.File, d.envCfg.Target.Path, newVal)
+	mutated, oldVal, err := mutateTargetFile(content, d.envCfg.Target, req.TargetVersion)
 	if err != nil {
 		return nil, fmt.Errorf("mutate content: %w", err)
 	}
@@ -248,10 +245,7 @@ func (d *PullRequestDeployer) Promote(ctx context.Context, req PromotionRequest)
 		return nil, fmt.Errorf("read target file %s: %w", d.envCfg.Target.File, err)
 	}
 
-	oldVal, _ := ast.ExtractValue(content, d.envCfg.Target.File, d.envCfg.Target.Path)
-	newVal := computeNewTargetValue(oldVal, d.envCfg.Target.Path, req.TargetVersion)
-
-	mutated, err := ast.MutateContent(content, d.envCfg.Target.File, d.envCfg.Target.Path, newVal)
+	mutated, oldVal, err := mutateTargetFile(content, d.envCfg.Target, req.TargetVersion)
 	if err != nil {
 		return nil, fmt.Errorf("mutate content: %w", err)
 	}
@@ -400,6 +394,25 @@ func sanitizeBranch(s string) string {
 	s = strings.ReplaceAll(s, ":", "-")
 	s = strings.ReplaceAll(s, " ", "-")
 	return strings.ToLower(s)
+}
+
+func mutateTargetFile(content []byte, target config.TargetConfig, targetVersion string) ([]byte, string, error) {
+	paths := target.GetPaths()
+	if len(paths) < 1 {
+		return nil, "", fmt.Errorf("no target path configured for %s", target.File)
+	}
+	oldPrimary, _ := ast.ExtractValue(content, target.File, paths[0])
+	mutated := content
+	for _, p := range paths {
+		var err error
+		mutated, err = ast.MutateContentFunc(mutated, target.File, p, func(oldVal string) string {
+			return computeNewTargetValue(oldVal, p, targetVersion)
+		})
+		if err != nil {
+			return nil, oldPrimary, fmt.Errorf("mutate target path %s: %w", p, err)
+		}
+	}
+	return mutated, oldPrimary, nil
 }
 
 // computeNewTargetValue decides whether targetVersion replaces the full scalar or just the image tag.
