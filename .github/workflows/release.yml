@@ -20,7 +20,11 @@ env:
   IMAGE_NAME: eliotstocker/deploystackr
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: test
     runs-on: ubuntu-latest
     outputs:
       new_release_published: ${{ steps.semantic.outputs.new_release_published }}
