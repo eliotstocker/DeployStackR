@@ -61,20 +61,24 @@ target:
 
 ## Quick Setup
 
-### 1. Install & Run
+### 1. Deploy & Run
 
-**Binary (macOS / Linux):**
+**Kubernetes (Helm):**
 
 ```bash
-curl -fsSL https://deploystac.kr/install.sh | bash
-deploystackr -gitops git@github.com:my-org/gitops-manifests.git
+helm upgrade --install deploystackr oci://ghcr.io/eliotstocker/charts/deploystackr \
+  --namespace deploystackr --create-namespace \
+  --set gitops.repo="git@github.com:my-org/gitops-manifests.git"
 ```
+
+See the [Deploy Guide](https://deploystac.kr/deploy.html), [`deploy/helm/deploystackr/`](deploy/helm/deploystackr/), and [`values.yaml`](deploy/helm/deploystackr/values.yaml) for GitHub OAuth, repository secrets, ingress, persistence, and inline config options.
 
 **Docker:**
 
 ```bash
 docker run -p 8080:8080 \
   -e GITOPS_REPO="git@github.com:my-org/gitops-manifests.git" \
+  -e GITHUB_TOKEN="ghp_yourToken" \
   -v ~/.ssh/id_rsa:/etc/deploystackr/ssh/id_rsa:ro \
   -v deploystackr_scratch:/data/scratch \
   eliotstocker/deploystackr:latest
@@ -88,7 +92,7 @@ CGO_ENABLED=0 go build -o deploystackr ./cmd/server
 ./deploystackr -gitops git@github.com:my-org/gitops-manifests.git
 ```
 
-Open `http://localhost:8080`. For Kubernetes manifests, see [`deploy/kubernetes/`](deploy/kubernetes/).
+Open `http://localhost:8080`.
 
 ### 2. Configure `.deploystackr.yaml`
 

@@ -2,12 +2,22 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://deploystac.kr/</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-15</lastmod>
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://deploystac.kr/deploy.html</loc>
+    <lastmod>2026-12-15</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://deploystac.kr/examples.html</loc>
+    <lastmod>2026-12-15</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://deploystac.kr/llms.txt</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-15</lastmod>
     <priority>0.7</priority>
   </url>
 </urlset>

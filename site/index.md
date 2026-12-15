@@ -5,9 +5,9 @@
 Safely bump image tags in Git with 1 click, preview exact commit diffs, and inspect audit tenure with zero database overhead.
 
 :::cta
-- `curl -fsSL https://deploystac.kr/install.sh | bash`
-- [Try Live Demo](/demo/){.btn-primary}
-- [View on GitHub](https://github.com/eliotstocker/deploystackr)
+- `helm upgrade --install deploystackr oci://ghcr.io/eliotstocker/charts/deploystackr -n deploystackr --create-namespace`
+- [Deploy Guide](deploy.html){.btn-primary}
+- [Try Live Demo](/demo/)
 :::
 
 ## Core Philosophy {#philosophy}
@@ -74,7 +74,7 @@ Let AI agents inspect GitOps promotion state and trigger version promotions dire
 
 - **`list_services`**: Discover configured services, context repositories, environments, and promotion permissions.
 - **`get_deployed`**: Inspect active GitOps-declared versions, pending promotion PRs, and live cluster rollout status by `service` or `context_repo`.
-- **`get_deploy_queue`**: View open promotion PRs, in-flight rollouts, and unpromoted upstream candidate versions.
-- **`get_version_diff`**: Preview Git commit logs and diff stats between any two versions or an environment's active version.
+- **`get_deploy_queue`**: View open promotion PRs, in-flight rollouts, and unpromoted upstream candidate versions (with optional `include_past: true` to list older rollback candidates).
+- **`get_version_diff`**: Compare any target version (future or past) directly against an environment's currently deployed version by passing `environment` + `to_version` (omitting `from_version`), or compare any two explicit versions—returning commit logs, diff stats, and optional `include_full_messages: true` for full commit bodies.
 - **`get_history`**: Page through Git-derived promotion audit history with `limit`, `offset`, and `since`/`until` filters.
 - **`promote`**: Trigger a GitOps version promotion (direct commit or Pull Request) for a specific tag or `"latest"`.

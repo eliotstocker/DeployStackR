@@ -24,12 +24,12 @@ type User struct {
 	Name        string            `json:"name"`
 	Email       string            `json:"email"`
 	AvatarURL   string            `json:"avatar_url"`
-	Provider    string            `json:"provider"` // "github", "google", "dev"
-	Teams       []string          `json:"teams"`    // GitHub teams, e.g. ["org/devops", "org/backend"]
-	Groups      []string          `json:"groups"`   // Google groups, e.g. ["devs@example.com"]
-	Repos       map[string]string `json:"repos"`    // GitHub repo permissions: repo -> "admin" | "write" | "read"
+	Provider    string            `json:"provider"`               // "github", "google", "dev"
+	Teams       []string          `json:"teams"`                  // GitHub teams, e.g. ["org/devops", "org/backend"]
+	Groups      []string          `json:"groups"`                 // Google groups, e.g. ["devs@example.com"]
+	Repos       map[string]string `json:"repos"`                  // GitHub repo permissions: repo -> "admin" | "write" | "read"
 	DeployRepos []string          `json:"deploy_repos,omitempty"` // Repositories written to for deployments
-	Token       string            `json:"-"`        // GitHub token used for PR creation & API operations
+	Token       string            `json:"-"`                      // GitHub token used for PR creation & API operations
 }
 
 type tokenCacheEntry struct {
@@ -159,6 +159,13 @@ func (am *AuthManager) CreateSession(u *User) (*Session, string) {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
+	now := time.Now()
+	for id, existing := range am.sessions {
+		if now.After(existing.ExpiresAt) {
+			delete(am.sessions, id)
+		}
+	}
+
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	sessionID := hex.EncodeToString(b)
@@ -166,8 +173,8 @@ func (am *AuthManager) CreateSession(u *User) (*Session, string) {
 	s := &Session{
 		ID:        sessionID,
 		User:      u,
-		CreatedAt: time.Now(),
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+		CreatedAt: now,
+		ExpiresAt: now.Add(7 * 24 * time.Hour),
 	}
 
 	am.sessions[sessionID] = s
@@ -243,22 +250,18 @@ func (am *AuthManager) GetUserFromSession(r *http.Request) *User {
 // It prioritizes CI/programmatic GitHub tokens in headers before falling back to browser sessions.
 func (am *AuthManager) GetUserFromDeploymentRequest(r *http.Request) *User {
 	token := ExtractTokenFromHeader(r)
-	if(token != "") {
+	if token != "" {
+		now := time.Now()
 		am.mu.RLock()
-		if entry, ok := am.tokenCache[token]; ok && time.Now().Before(entry.expiresAt) {
+		if entry, ok := am.tokenCache[token]; ok && now.Before(entry.expiresAt) {
 			am.mu.RUnlock()
 			return entry.user
 		}
 		am.mu.RUnlock()
 
 		u, err := FetchGitHubUser(r.Context(), token)
-		if(err == nil && u != nil) {
-			am.mu.Lock()
-			am.tokenCache[token] = tokenCacheEntry{
-				user:      u,
-				expiresAt: time.Now().Add(5 * time.Minute),
-			}
-			am.mu.Unlock()
+		if err == nil && u != nil {
+			am.CacheUserToken(token, u, 5*time.Minute)
 			return u
 		}
 	}
@@ -267,20 +270,21 @@ func (am *AuthManager) GetUserFromDeploymentRequest(r *http.Request) *User {
 }
 
 func (am *AuthManager) CacheUserToken(token string, user *User, duration time.Duration) {
-	if(am == nil || token == "" || user == nil) {
+	if am == nil || token == "" || user == nil {
 		return
 	}
+	now := time.Now()
 	am.mu.Lock()
 	defer am.mu.Unlock()
+	for k, entry := range am.tokenCache {
+		if now.After(entry.expiresAt) {
+			delete(am.tokenCache, k)
+		}
+	}
 	am.tokenCache[token] = tokenCacheEntry{
 		user:      user,
-		expiresAt: time.Now().Add(duration),
+		expiresAt: now.Add(duration),
 	}
-}
-
-// GetUserFromRequest resolves authenticated user from session cookie or forwarded header.
-func (am *AuthManager) GetUserFromRequest(r *http.Request) *User {
-	return am.GetUserFromSession(r)
 }
 
 // ExtractTokenFromHeader inspects Authorization and X-GitHub-Token headers.
@@ -418,10 +422,6 @@ func fetchGitHubRepos(ctx context.Context, client *http.Client, token string) ma
 	return repos
 }
 
-// -------------------------------------------------------------------------
-// GitHub OAuth Provider
-// -------------------------------------------------------------------------
-
 type GitHubProvider struct {
 	clientID     string
 	clientSecret string
@@ -483,10 +483,6 @@ func (g *GitHubProvider) HandleCallback(ctx context.Context, code, redirectURI s
 
 	return FetchGitHubUser(ctx, tokenResp.AccessToken)
 }
-
-// -------------------------------------------------------------------------
-// Google OAuth Provider
-// -------------------------------------------------------------------------
 
 type GoogleProvider struct {
 	clientID     string
@@ -598,10 +594,6 @@ func (gp *GoogleProvider) HandleCallback(ctx context.Context, code, redirectURI 
 	}, nil
 }
 
-// -------------------------------------------------------------------------
-// Dev / Mock Provider (For instant local dev testing & demonstration)
-// -------------------------------------------------------------------------
-
 type DevProvider struct{}
 
 func NewDevProvider() *DevProvider {
@@ -677,10 +669,6 @@ func (d *DevProvider) HandleCallback(ctx context.Context, code, redirectURI stri
 		}, nil
 	}
 }
-
-// -------------------------------------------------------------------------
-// Permissions & Authorization Evaluator
-// -------------------------------------------------------------------------
 
 // EvaluatePermission checks if the user is authorized to perform deployments for a service & env.
 // Returns (allowed, reason).

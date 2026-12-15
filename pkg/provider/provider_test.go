@@ -176,11 +176,11 @@ func TestOCIProvider_TrimPrefix(t *testing.T) {
 
 func TestOCIProvider_PopulatesDigests(t *testing.T) {
 	digests := map[string]string{
-		"v1.2":           "sha256:aaa",
-		"v1.2.0":         "sha256:aaa",
-		"v1.2.0-fun":     "sha256:aaa",
-		"v1.3.0":         "sha256:bbb",
-		"latest":         "sha256:bbb",
+		"v1.2":       "sha256:aaa",
+		"v1.2.0":     "sha256:aaa",
+		"v1.2.0-fun": "sha256:aaa",
+		"v1.3.0":     "sha256:bbb",
+		"latest":     "sha256:bbb",
 	}
 
 	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

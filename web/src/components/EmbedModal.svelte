@@ -1,4 +1,6 @@
 <script lang="ts">
+    import {copyToClipboard} from '../lib/format';
+
     type Props = {
         serviceName: string;
         envName?: string;
@@ -61,7 +63,10 @@
     );
 
     function copyText(key: string, value: string) {
-        navigator.clipboard.writeText(value).then(() => {
+        copyToClipboard(value).then(ok => {
+            if(!ok) {
+                return;
+            }
             copiedKey = key;
             window.setTimeout(() => {
                 if(copiedKey === key) {

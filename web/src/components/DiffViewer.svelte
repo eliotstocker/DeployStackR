@@ -1,88 +1,73 @@
 <script lang="ts">
-  import type { ChangelogDiff } from '../types';
+    import type {ChangelogDiff} from '../types';
+    import {formatRelative, getInitials} from '../lib/format';
 
-  export interface DiffEnvOption {
-    name: string;
-    activeVersion?: string;
-  }
+    export type DiffEnvOption = {
+        name: string;
+        activeVersion?: string;
+    };
 
-  interface Props {
-    diff: ChangelogDiff | null;
-    loading?: boolean;
-    environments?: DiffEnvOption[];
-    selectedEnvironment?: string;
-    targetVersion?: string;
-    repoUrl?: string;
-    onSelectEnvironment?: (envName: string) => void;
-    onClose?: () => void;
-  }
+    type Props = {
+        diff: ChangelogDiff | null;
+        loading?: boolean;
+        environments?: DiffEnvOption[];
+        selectedEnvironment?: string;
+        targetVersion?: string;
+        repoUrl?: string;
+        onSelectEnvironment?: (envName: string) => void;
+        onClose?: () => void;
+    };
 
-  let {
-    diff,
-    loading = false,
-    environments = [],
-    selectedEnvironment = '',
-    targetVersion = '',
-    repoUrl = '',
-    onSelectEnvironment,
-    onClose,
-  }: Props = $props();
+    let {
+        diff,
+        loading = false,
+        environments = [],
+        selectedEnvironment = '',
+        targetVersion = '',
+        repoUrl = '',
+        onSelectEnvironment,
+        onClose,
+    }: Props = $props();
 
-  function isReleaseCommit(subject?: string): boolean {
-    if (!subject) return false;
-    const s = subject.trim().toLowerCase();
-    return (
-      s.startsWith('chore(release') ||
-      s.startsWith('release:') ||
-      s.startsWith('release(') ||
-      s.startsWith('build(release') ||
-      s.startsWith('chore: release') ||
-      s.startsWith('bump version') ||
-      s.startsWith('version bump') ||
-      s.startsWith('bump to') ||
-      /^release\s+v?[0-9]/i.test(s) ||
-      /^bump\s+(to\s+)?v?[0-9]/i.test(s) ||
-      /^v?[0-9]+\.[0-9]+\.[0-9]+(\s*release)?$/i.test(s)
+    const RELEASE_COMMIT_RE = /^(release\s+v?[0-9]|bump\s+(to\s+)?v?[0-9]|v?[0-9]+\.[0-9]+\.[0-9]+(\s*release)?$)/i;
+    const RELEASE_PREFIXES = [
+        'chore(release',
+        'release:',
+        'release(',
+        'build(release',
+        'chore: release',
+        'bump version',
+        'version bump',
+        'bump to',
+    ];
+
+    function isReleaseCommit(subject?: string): boolean {
+        if(!subject) {
+            return false;
+        }
+        const s = subject.trim().toLowerCase();
+        return RELEASE_PREFIXES.some(p => s.startsWith(p)) || RELEASE_COMMIT_RE.test(s);
+    }
+
+    let filteredCommits = $derived(
+        (diff?.commits || []).filter(c => !isReleaseCommit(c.subject))
     );
-  }
 
-  let filteredCommits = $derived(
-    (diff?.commits || []).filter((c) => !isReleaseCommit(c.subject))
-  );
+    let isSameVersion = $derived(
+        Boolean(
+            diff?.from_version
+            && diff?.to_version
+            && (diff.from_version === diff.to_version
+                || diff.from_version.replace(/^v/, '') === diff.to_version.replace(/^v/, ''))
+        )
+    );
 
-  let isSameVersion = $derived(
-    Boolean(
-      diff?.from_version &&
-      diff?.to_version &&
-      (diff.from_version === diff.to_version ||
-        diff.from_version.replace(/^v/, '') === diff.to_version.replace(/^v/, ''))
-    )
-  );
-
-  function formatRelative(isoStr?: string): string {
-    if (!isoStr) return '';
-    const d = new Date(isoStr);
-    const now = new Date();
-    const diffSec = Math.floor((now.getTime() - d.getTime()) / 1000);
-    if (diffSec < 60) return 'just now';
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-    if (diffSec < 2592000) return `${Math.floor(diffSec / 86400)}d ago`;
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  }
-
-  function getInitials(name?: string): string {
-    if (!name) return '•';
-    const parts = name.trim().split(/\s+/);
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-
-  function formatDiffStat(stat?: string): string {
-    if (!stat) return '';
-    const lastLine = stat.split('\n').map(l => l.trim()).filter(Boolean).pop() || stat;
-    return lastLine.trim();
-  }
+    function formatDiffStat(stat?: string): string {
+        if(!stat) {
+            return '';
+        }
+        return (stat.split('\n').map(l => l.trim()).filter(Boolean).pop() || stat).trim();
+    }
 </script>
 
 <div class="diff-viewer">
@@ -216,7 +201,7 @@
               <div class="commit-meta-line">
                 <span class="commit-sha" title={c.sha}>{c.sha.slice(0, 7)}</span>
                 <span class="author-tag">
-                  <span class="author-avatar">{getInitials(c.author_name)}</span>
+                  <span class="author-avatar">{getInitials(c.author_name, '•')}</span>
                   <span class="author-name">{c.author_name}</span>
                 </span>
                 <span class="meta-separator">•</span>

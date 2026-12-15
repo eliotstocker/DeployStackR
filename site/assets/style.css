@@ -496,6 +496,30 @@ section > p {
 }
 
 /* Tabbed Interface (.tabs / :::tabs) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
 .tabs {
   margin-top: 24px;
 }
@@ -504,19 +528,44 @@ section > p {
   position: relative;
   anchor-scope: --active-tab;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  scroll-padding-inline: 2.5rem;
   gap: 24px;
   list-style: none;
-  margin: 0 0 28px;
+  margin: 0 0 24px;
   padding: 0;
   border-bottom: 1px solid var(--border);
+  --fade-size: 2.5rem;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+  animation: reveal-fade-start linear both, hide-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  transition: --fade-start 0.2s, --fade-end 0.2s;
+}
+
+.tabs__list::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs__list.more-start {
+  --fade-start: var(--fade-size);
+}
+
+.tabs__list.more-end {
+  --fade-end: var(--fade-size);
 }
 
 .tabs__list::before {
   content: '';
   position: absolute;
   position-anchor: --active-tab;
-  inset-block-start: calc(anchor(bottom) - 1px);
+  inset-block-start: calc(anchor(bottom) - 2px);
   inset-inline-start: anchor(left);
   inset-inline-end: anchor(right);
   block-size: 2px;
@@ -530,7 +579,8 @@ section > p {
 }
 
 .tabs__item {
-  margin-bottom: -1px;
+  flex: none;
+  scroll-snap-align: start;
 }
 
 .tabs__item.active {
@@ -548,9 +598,10 @@ section > p {
   border: none;
   padding: 10px 2px;
   font-family: var(--font-mono);
-  font-size: 0.82rem;
-  letter-spacing: 0.03em;
+  font-size: 0.84rem;
+  letter-spacing: 0.02em;
   color: var(--muted);
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.15s ease;
 }
@@ -560,19 +611,91 @@ section > p {
   color: var(--fg);
 }
 
+.tabs__btn:focus-visible {
+  outline: 2px solid var(--gradient-from);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
 .tabs__item.active .tabs__btn {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .tabs__panel > p {
   color: var(--muted);
-  margin: 0 0 16px;
+  margin: 0 0 18px;
   font-size: 0.94rem;
+}
+
+.tabs__panel h4 {
+  margin: 24px 0 12px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.tabs__panel > h4:first-child {
+  margin-top: 4px;
 }
 
 .tabs .agent-prompt-box {
   margin: 16px 0 0;
   max-width: 100%;
+}
+
+/* Ordered Step Lists */
+.step-list {
+  margin: 0 0 18px;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.step-list li {
+  margin-bottom: 6px;
+}
+
+.step-list strong {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+/* Responsive Multi-Column Layout (.columns-grid / :::columns) */
+.columns-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  margin: 16px 0;
+}
+
+/* Callout Box (.callout / :::callout) */
+.callout {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--gradient-from) 7%, var(--bg));
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--gradient-from);
+  border-radius: var(--radius);
+}
+
+.callout__title {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--gradient-from);
+  margin: 0 0 4px;
+}
+
+.callout p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
 }
 
 /* Minimal Borderless Tables (Comparison Matrix) */
@@ -636,6 +759,100 @@ pre code {
   padding: 0;
   color: inherit;
   font-size: inherit;
+}
+
+/* Titled Code Card */
+.code-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  min-width: 0;
+  margin: 16px 0;
+}
+
+.columns-grid .code-card {
+  margin: 0;
+}
+
+.code-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.code-card__title {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: rgba(209, 219, 213, 0.75);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-card__copy {
+  flex: none;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  color: rgba(209, 219, 213, 0.75);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.code-card__copy:hover {
+  color: #f4f6f8;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.code-card pre:not(.ascii-logo):not(.agent-prompt-content) {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  padding: 16px;
+  font-size: 0.8rem;
+}
+
+/* Syntax Highlighting Tokens */
+::highlight(hl-comment),
+.hl-comment {
+  color: #7c8696;
+}
+
+::highlight(hl-key),
+.hl-key {
+  color: #38bdf8;
+}
+
+::highlight(hl-string),
+.hl-string {
+  color: #34d399;
+}
+
+::highlight(hl-number),
+.hl-number {
+  color: #fbbf24;
+}
+
+::highlight(hl-tag),
+.hl-tag {
+  color: #f472b6;
+}
+
+::highlight(hl-template),
+.hl-template {
+  color: #c084fc;
+}
+
+::highlight(hl-punct),
+.hl-punct {
+  color: #8e959e;
 }
 
 /* Callout / Note Box */
@@ -801,7 +1018,8 @@ footer .stackr-app-item:hover {
 @media (max-width: 760px) {
   .features,
   .flow-grid,
-  .cli-grid {
+  .cli-grid,
+  .columns-grid {
     grid-template-columns: 1fr;
     row-gap: 24px;
   }

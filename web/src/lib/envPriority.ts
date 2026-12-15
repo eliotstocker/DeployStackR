@@ -1,7 +1,17 @@
+import type {ClusterStatus, DeploymentEvent, EnvironmentView, PendingPR, ServiceResponse} from '../types';
+
+export type EnvDeploymentInfo = {
+    state: 'ready' | 'pending' | 'deploying' | 'failed';
+    targetVersion: string | null;
+    runningVersion: string | null;
+    message?: string;
+    cs?: ClusterStatus;
+    pendingPR?: PendingPR;
+};
+
 export function getEnvRank(envName: string, priorityList?: string[]): number {
     const name = envName.toLowerCase().trim();
 
-    //check explicit priority list if provided
     if(priorityList && priorityList.length > 0) {
         const idx = priorityList.findIndex(p => p.toLowerCase().trim() === name);
         if(idx > -1) {
@@ -10,8 +20,6 @@ export function getEnvRank(envName: string, priorityList?: string[]): number {
     }
 
     const base = 100;
-
-    //pattern matching heuristics
     if(name.includes('prod') || name.includes('live') || name === 'main' || name === 'release') {
         return base + 10;
     }
@@ -43,9 +51,26 @@ export function sortEnvironments<T>(
     });
 }
 
-export function formatShortVersion(v?: string): string {
+export function getEnvBadgeClass(envName: string): string {
+    const lower = envName.toLowerCase();
+    if(lower.includes('pre')) {
+        return 'badge-preprod';
+    }
+    if(lower.includes('prod')) {
+        return 'badge-prod';
+    }
+    if(lower.includes('stag')) {
+        return 'badge-staging';
+    }
+    if(lower.includes('dev')) {
+        return 'badge-dev';
+    }
+    return 'badge-default';
+}
+
+export function formatShortVersion(v?: string, emptyLabel = 'n/a'): string {
     if(!v || v === 'unknown') {
-        return 'n/a';
+        return emptyLabel;
     }
     let short = v;
     if(short.includes(':')) {
@@ -61,7 +86,9 @@ export function formatShortVersion(v?: string): string {
 }
 
 export function cleanTag(v?: string): string {
-    if(!v || v === 'unknown') return '';
+    if(!v || v === 'unknown') {
+        return '';
+    }
     let tag = v.trim();
     if(tag.includes(':')) {
         tag = tag.split(':').pop() || tag;
@@ -73,26 +100,31 @@ export function cleanTag(v?: string): string {
 }
 
 export function areVersionsEqual(v1?: string, v2?: string): boolean {
-    if(!v1 || !v2) return false;
-    if(v1 === v2) return true;
+    if(!v1 || !v2) {
+        return false;
+    }
+    if(v1 === v2) {
+        return true;
+    }
     const c1 = cleanTag(v1);
     const c2 = cleanTag(v2);
-    if(c1 && c1 === c2) return true;
-    if(v1.endsWith(':' + v2) || v2.endsWith(':' + v1)) return true;
+    if(c1 && c1 === c2) {
+        return true;
+    }
+    if(v1.endsWith(':' + v2) || v2.endsWith(':' + v1)) {
+        return true;
+    }
     return false;
 }
 
-export function getTopEnvStatus(svc: {
-    environments?: Record<string, any>;
-    environment_priority?: string[];
-    top_env_status?: any;
-    latest_version?: string;
-}) {
+export function getTopEnvStatus(svc: ServiceResponse) {
     if(svc.top_env_status) {
         return svc.top_env_status;
     }
     const envs = sortEnvironments(svc.environments || {}, svc.environment_priority);
-    if(envs.length < 1) return null;
+    if(envs.length < 1) {
+        return null;
+    }
     const [envName, envView] = envs[0];
     const active = envView.active_version || 'unknown';
     const latest = svc.latest_version || '';
@@ -103,6 +135,76 @@ export function getTopEnvStatus(svc: {
         latest_version: latest,
         versions_behind: !latest || isUp ? 0 : 1,
         is_up_to_date: isUp,
-        pending_pr: envView.pending_pr,
+        pending_pr: envView.pending_pr
+    };
+}
+
+function findPreviousVersion(events: DeploymentEvent[], targetVersion?: string | null): string | null {
+    for(const e of events) {
+        if(e.version && !areVersionsEqual(e.version, targetVersion || undefined)) {
+            return e.version;
+        }
+    }
+    return null;
+}
+
+export function getEnvDeploymentInfo(
+    envView: EnvironmentView,
+    liveClusterStatus?: ClusterStatus,
+    historyEvents?: DeploymentEvent[]
+): EnvDeploymentInfo {
+    const cs = liveClusterStatus || envView.cluster_status;
+    const pendingPR = envView.pending_pr;
+    const events = historyEvents || envView.recent_events || [];
+
+    if(pendingPR) {
+        return {
+            state: 'pending',
+            targetVersion: pendingPR.target_version,
+            runningVersion: envView.active_version || null,
+            message: `PR #${pendingPR.pr_number || 'open'} pending`,
+            cs,
+            pendingPR
+        };
+    }
+
+    if(cs && (cs.status === 'progressing' || cs.status === 'pending' || cs.status === 'degraded' || cs.status === 'error')) {
+        const targetVersion = envView.active_version;
+        const runningVersion = cs.current_version
+            || findPreviousVersion(events, targetVersion)
+            || envView.active_version;
+
+        if(cs.status === 'progressing') {
+            return {
+                state: 'deploying',
+                targetVersion,
+                runningVersion,
+                message: cs.message || 'Rollout in progress',
+                cs
+            };
+        }
+        if(cs.status === 'pending') {
+            return {
+                state: 'pending',
+                targetVersion,
+                runningVersion,
+                message: cs.message || 'Waiting for GitOps rollout to start',
+                cs
+            };
+        }
+        return {
+            state: 'failed',
+            targetVersion,
+            runningVersion,
+            message: cs.message || 'Deployment degraded or failed',
+            cs
+        };
+    }
+
+    return {
+        state: 'ready',
+        targetVersion: null,
+        runningVersion: envView.active_version || null,
+        cs
     };
 }

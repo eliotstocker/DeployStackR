@@ -9,7 +9,7 @@
         loginDev,
         promote
     } from '../lib/api';
-    import {sortEnvironments, formatShortVersion} from '../lib/envPriority';
+    import {sortEnvironments, formatShortVersion, areVersionsEqual} from '../lib/envPriority';
     import type {AuthProvidersResponse, AuthUser, PromotionResult, ServiceResponse, VersionInfo} from '../types';
     import ServiceIcon from './ServiceIcon.svelte';
 
@@ -53,38 +53,6 @@
         }
         return systemDark;
     });
-
-    function cleanTag(v?: string): string {
-        if(!v || v === 'unknown') {
-            return '';
-        }
-        let tag = v.trim();
-        if(tag.includes(':')) {
-            tag = tag.split(':').pop() || tag;
-        }
-        if(tag.includes('@')) {
-            tag = tag.split('@')[0];
-        }
-        return tag.replace(/^v/, '');
-    }
-
-    function areVersionsEqual(v1?: string, v2?: string): boolean {
-        if(!v1 || !v2) {
-            return false;
-        }
-        if(v1 === v2) {
-            return true;
-        }
-        const c1 = cleanTag(v1);
-        const c2 = cleanTag(v2);
-        if(c1 && c1 === c2) {
-            return true;
-        }
-        if(v1.endsWith(':' + v2) || v2.endsWith(':' + v1)) {
-            return true;
-        }
-        return false;
-    }
 
     let availableEnvs = $derived(
         service ? sortEnvironments(service.environments || {}, service.environment_priority).map(([name]) => name) : []

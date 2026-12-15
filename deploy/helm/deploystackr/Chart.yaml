@@ -1,0 +1,16 @@
+apiVersion: v2
+name: deploystackr
+description: Lightweight GitOps promotion dashboard and version promotion trigger
+type: application
+version: 0.1.0
+appVersion: "1.5.0"
+home: https://deploystac.kr
+sources:
+  - https://github.com/eliotstocker/deploystackr
+keywords:
+  - gitops
+  - promotion
+  - argocd
+  - flux
+annotations:
+  org.opencontainers.image.source: https://github.com/eliotstocker/deploystackr

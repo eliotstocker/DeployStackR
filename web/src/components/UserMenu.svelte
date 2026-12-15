@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
-  import type { AuthUser, ServiceResponse } from "../types";
-  import { logoutUser, loginDev } from "../lib/api";
-  import McpSetupModal from "./McpSetupModal.svelte";
+    import {onDestroy} from 'svelte';
+    import type {AuthUser, ServiceResponse} from '../types';
+    import {logoutUser, loginDev} from '../lib/api';
+    import {getInitials} from '../lib/format';
+    import McpSetupModal from './McpSetupModal.svelte';
 
   type Props = {
     user: AuthUser;
@@ -100,71 +101,63 @@
   let mcpModalOpen = $state(false);
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function getInitials(name?: string, username?: string): string {
-    const target = name || username || "U";
-    const parts = target.trim().split(/\s+/);
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
+    function handleMouseEnter() {
+        if(closeTimer) {
+            clearTimeout(closeTimer);
+            closeTimer = undefined;
+        }
+        menuOpen = true;
     }
-    return target.slice(0, 2).toUpperCase();
-  }
 
-  function handleMouseEnter() {
-    if (closeTimer) {
-      clearTimeout(closeTimer);
-      closeTimer = undefined;
+    function handleMouseLeave() {
+        closeTimer = setTimeout(() => {
+            menuOpen = false;
+        }, 180);
     }
-    menuOpen = true;
-  }
 
-  function handleMouseLeave() {
-    closeTimer = setTimeout(() => {
-      menuOpen = false;
-    }, 180);
-  }
-
-  function handleWindowClick(e: MouseEvent) {
-    const target = e.target as HTMLElement | null;
-    if (menuOpen && !target?.closest(".user-menu-container")) {
-      menuOpen = false;
+    function handleWindowClick(e: MouseEvent) {
+        const target = e.target as HTMLElement | null;
+        if(menuOpen && !target?.closest('.user-menu-container')) {
+            menuOpen = false;
+        }
     }
-  }
 
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === "Escape" && menuOpen) {
-      menuOpen = false;
+    function handleKeyDown(e: KeyboardEvent) {
+        if(e.key === 'Escape' && menuOpen) {
+            menuOpen = false;
+        }
     }
-  }
 
-  async function handleSignOut() {
-    try {
-      await logoutUser();
-      if (onLogout) {
-        onLogout();
-      } else {
-        window.location.reload();
-      }
-    } catch (err) {
-      console.error("Logout error", err);
-      window.location.reload();
+    function handleSignOut() {
+        logoutUser()
+            .then(() => {
+                if(onLogout) {
+                    onLogout();
+                } else {
+                    window.location.reload();
+                }
+            })
+            .catch(err => {
+                console.error('Logout error', err);
+                window.location.reload();
+            });
     }
-  }
 
-  async function switchDevPersona(personaId: string) {
-    try {
-      await loginDev(personaId);
-      window.location.reload();
-    } catch (err) {
-      console.error("Persona switch error", err);
-      window.location.reload();
+    function switchDevPersona(personaId: string) {
+        loginDev(personaId)
+            .catch(err => {
+                console.error('Persona switch error', err);
+            })
+            .finally(() => {
+                window.location.reload();
+            });
     }
-  }
 
-  onDestroy(() => {
-    if (closeTimer) {
-      clearTimeout(closeTimer);
-    }
-  });
+    onDestroy(() => {
+        if(closeTimer) {
+            clearTimeout(closeTimer);
+        }
+    });
 </script>
 
 <svelte:window onclick={handleWindowClick} onkeydown={handleKeyDown} />
@@ -194,7 +187,7 @@
       />
     {:else}
       <span class="avatar-initials"
-        >{getInitials(user.name, user.username)}</span
+        >{getInitials(user.name || user.username, 'U')}</span
       >
     {/if}
   </button>
@@ -211,7 +204,7 @@
             />
           {:else}
             <span class="avatar-initials-lg"
-              >{getInitials(user.name, user.username)}</span
+              >{getInitials(user.name || user.username, 'U')}</span
             >
           {/if}
         </div>

@@ -62,7 +62,7 @@ func ParsePath(path string) ([]PathSegment, error) {
 	clean = strings.TrimPrefix(clean, "$")
 	clean = strings.TrimPrefix(clean, ".")
 
-	if(clean == "") {
+	if clean == "" {
 		return nil, fmt.Errorf("empty path selector")
 	}
 
@@ -71,10 +71,10 @@ func ParsePath(path string) ([]PathSegment, error) {
 	inBracket := false
 
 	flushCurrent := func() {
-		if(current.Len() > 0) {
+		if current.Len() > 0 {
 			f := current.String()
 			current.Reset()
-			if(f == "*") {
+			if f == "*" {
 				segments = append(segments, PathSegment{Type: SegmentWildcard})
 			} else {
 				segments = append(segments, PathSegment{
@@ -90,7 +90,7 @@ func ParsePath(path string) ([]PathSegment, error) {
 		ch := runes[i]
 		switch {
 		case ch == '.':
-			if(!inBracket) {
+			if !inBracket {
 				flushCurrent()
 			} else {
 				current.WriteRune(ch)
@@ -103,7 +103,7 @@ func ParsePath(path string) ([]PathSegment, error) {
 			raw := current.String()
 			current.Reset()
 			seg, err := parseBracketContent(raw)
-			if(err != nil) {
+			if err != nil {
 				return nil, err
 			}
 			segments = append(segments, seg)
@@ -113,7 +113,7 @@ func ParsePath(path string) ([]PathSegment, error) {
 	}
 	flushCurrent()
 
-	if(len(segments) < 1) {
+	if len(segments) < 1 {
 		return nil, fmt.Errorf("invalid path: %s", path)
 	}
 
@@ -124,15 +124,15 @@ func parseBracketContent(raw string) (PathSegment, error) {
 	trimmed := strings.TrimSpace(raw)
 
 	// Wildcard [*]
-	if(trimmed == "*") {
+	if trimmed == "*" {
 		return PathSegment{Type: SegmentWildcard}, nil
 	}
 
 	// Filter expression: starts with '?' or contains '==' / '!=' / '@.' or shorthand 'name='
-	if(strings.HasPrefix(trimmed, "?") || strings.Contains(trimmed, "@.") ||
-		(strings.Contains(trimmed, "=") && !strings.HasPrefix(trimmed, "'") && !strings.HasPrefix(trimmed, "\""))) {
+	if strings.HasPrefix(trimmed, "?") || strings.Contains(trimmed, "@.") ||
+		(strings.Contains(trimmed, "=") && !strings.HasPrefix(trimmed, "'") && !strings.HasPrefix(trimmed, "\"")) {
 		filter, err := parseFilterExpr(trimmed)
-		if(err != nil) {
+		if err != nil {
 			return PathSegment{}, fmt.Errorf("invalid filter expression in [%s]: %w", raw, err)
 		}
 		return PathSegment{
@@ -163,16 +163,16 @@ func parseFilterExpr(raw string) (*FilterExpr, error) {
 	exprStr = strings.TrimSpace(exprStr)
 
 	// Unwrap outer parentheses if present: (?(@.name == 'api'))
-	if(strings.HasPrefix(exprStr, "(") && strings.HasSuffix(exprStr, ")")) {
+	if strings.HasPrefix(exprStr, "(") && strings.HasSuffix(exprStr, ")") {
 		exprStr = strings.TrimSpace(exprStr[1 : len(exprStr)-1])
 	}
 
 	isOr := false
 	var clauses []string
-	if(strings.Contains(exprStr, "||")) {
+	if strings.Contains(exprStr, "||") {
 		isOr = true
 		clauses = strings.Split(exprStr, "||")
-	} else if(strings.Contains(exprStr, "&&")) {
+	} else if strings.Contains(exprStr, "&&") {
 		clauses = strings.Split(exprStr, "&&")
 	} else {
 		clauses = []string{exprStr}
@@ -181,17 +181,17 @@ func parseFilterExpr(raw string) (*FilterExpr, error) {
 	var preds []FilterPredicate
 	for _, clause := range clauses {
 		c := strings.TrimSpace(clause)
-		if(c == "") {
+		if c == "" {
 			continue
 		}
 		pred, err := parseSinglePredicate(c)
-		if(err != nil) {
+		if err != nil {
 			return nil, err
 		}
 		preds = append(preds, *pred)
 	}
 
-	if(len(preds) < 1) {
+	if len(preds) < 1 {
 		return nil, fmt.Errorf("empty filter expression")
 	}
 
@@ -203,7 +203,7 @@ func parseFilterExpr(raw string) (*FilterExpr, error) {
 
 func parseSinglePredicate(clause string) (*FilterPredicate, error) {
 	c := strings.TrimSpace(clause)
-	if(strings.HasPrefix(c, "(") && strings.HasSuffix(c, ")")) {
+	if strings.HasPrefix(c, "(") && strings.HasSuffix(c, ")") {
 		c = strings.TrimSpace(c[1 : len(c)-1])
 	}
 
@@ -240,13 +240,13 @@ func parseSinglePredicate(clause string) (*FilterPredicate, error) {
 
 	// Existence check: [?@.field] or [?!@.field]
 	negated := false
-	if(strings.HasPrefix(c, "!")) {
+	if strings.HasPrefix(c, "!") {
 		negated = true
 		c = strings.TrimSpace(c[1:])
 	}
 
 	field, subpath := cleanPathIdentifier(c)
-	if(field == "") {
+	if field == "" {
 		return nil, fmt.Errorf("invalid predicate: %s", clause)
 	}
 
@@ -268,12 +268,12 @@ func cleanPathIdentifier(s string) (string, []string) {
 	var subpath []string
 	for _, p := range parts {
 		clean := strings.Trim(strings.TrimSpace(p), ` '"[]`)
-		if(clean != "") {
+		if clean != "" {
 			subpath = append(subpath, clean)
 		}
 	}
 
-	if(len(subpath) < 1) {
+	if len(subpath) < 1 {
 		return "", nil
 	}
 	return subpath[len(subpath)-1], subpath
@@ -281,8 +281,8 @@ func cleanPathIdentifier(s string) (string, []string) {
 
 func cleanLiteralValue(s string) string {
 	s = strings.TrimSpace(s)
-	if(len(s) >= 2) {
-		if((s[0] == '\'' && s[len(s)-1] == '\'') || (s[0] == '"' && s[len(s)-1] == '"')) {
+	if len(s) >= 2 {
+		if (s[0] == '\'' && s[len(s)-1] == '\'') || (s[0] == '"' && s[len(s)-1] == '"') {
 			return s[1 : len(s)-1]
 		}
 	}

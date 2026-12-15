@@ -43,7 +43,7 @@ type StatusCheckConfig struct {
 
 // WebhookConfig defines an outgoing webhook subscription with target endpoint and payload template.
 type WebhookConfig struct {
-	Event    string            `yaml:"event" json:"event"` // e.g. "deployment_requested", "deployment_completed", "new_version_available", "pr_merged", "*"
+	Event    string            `yaml:"event" json:"event"`                           // e.g. "deployment_requested", "deployment_completed", "new_version_available", "pr_merged", "*"
 	Endpoint string            `yaml:"endpoint,omitempty" json:"endpoint,omitempty"` // Target URL
 	URL      string            `yaml:"url,omitempty" json:"url,omitempty"`           // Alias for endpoint
 	Method   string            `yaml:"method,omitempty" json:"method,omitempty"`     // Default "POST"
@@ -94,9 +94,9 @@ type ServiceConfig struct {
 
 // SourceConfig configures discovery of upstream deployable artifacts.
 type SourceConfig struct {
-	Type       string `yaml:"type" json:"type"`                                     // "oci", "github_releases", "git_tags"
-	Repository string `yaml:"repository" json:"repository"`                         // e.g. "ghcr.io/org/billing-service"
-	Filter     string `yaml:"filter" json:"filter"`                                 // SemVer regex filter
+	Type       string `yaml:"type" json:"type"`                                   // "oci", "github_releases", "git_tags"
+	Repository string `yaml:"repository" json:"repository"`                       // e.g. "ghcr.io/org/billing-service"
+	Filter     string `yaml:"filter" json:"filter"`                               // SemVer regex filter
 	TrimPrefix string `yaml:"trim_prefix,omitempty" json:"trim_prefix,omitempty"` // Optional prefix to trim from discovered versions (e.g. "v")
 }
 
@@ -195,8 +195,8 @@ func LoadRemote(url string) (*Config, error) {
 		return nil, fmt.Errorf("create http request for config: %w", err)
 	}
 
-	// Support GITHUB_TOKEN or GIT_TOKEN for private repos
-	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
+	// Support GITHUB_TOKEN (or mounted token files) or GIT_TOKEN for private repos
+	if token := GetGitHubToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	} else if token := os.Getenv("GIT_TOKEN"); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -273,66 +273,7 @@ func Parse(data []byte) (*Config, error) {
 	sort.Strings(extra)
 	cfg.ServiceOrder = append(cfg.ServiceOrder, extra...)
 
-	if cfg.Auth == nil {
-		cfg.Auth = &AuthConfig{}
-	}
-
-	// Environment variable overrides for OAuth credentials
-	if ghID := os.Getenv("GITHUB_CLIENT_ID"); ghID != "" {
-		if cfg.Auth.GitHub == nil {
-			cfg.Auth.GitHub = &OAuthProviderConfig{}
-		}
-		cfg.Auth.GitHub.ClientID = ghID
-	}
-	if ghSecret := os.Getenv("GITHUB_CLIENT_SECRET"); ghSecret != "" {
-		if cfg.Auth.GitHub == nil {
-			cfg.Auth.GitHub = &OAuthProviderConfig{}
-		}
-		cfg.Auth.GitHub.ClientSecret = ghSecret
-	}
-
-	if gID := os.Getenv("GOOGLE_CLIENT_ID"); gID != "" {
-		if cfg.Auth.Google == nil {
-			cfg.Auth.Google = &OAuthProviderConfig{}
-		}
-		cfg.Auth.Google.ClientID = gID
-	}
-	if gSecret := os.Getenv("GOOGLE_CLIENT_SECRET"); gSecret != "" {
-		if cfg.Auth.Google == nil {
-			cfg.Auth.Google = &OAuthProviderConfig{}
-		}
-		cfg.Auth.Google.ClientSecret = gSecret
-	}
-
-	if prov := os.Getenv("AUTH_PROVIDER"); prov != "" {
-		cfg.Auth.Provider = prov
-	}
-
-	if os.Getenv("AUTH_DEV_MODE") == "true" || os.Getenv("DEV_MODE") == "true" {
-		cfg.Auth.DevMode = true
-	}
-
-	if cfg.Cluster != nil {
-		if os.Getenv("CLUSTER_STATUS_ENABLED") == "true" {
-			cfg.Cluster.Enabled = true
-		} else if os.Getenv("CLUSTER_STATUS_ENABLED") == "false" {
-			cfg.Cluster.Enabled = false
-		}
-		if cfg.Cluster.DefaultNamespace == "" {
-			cfg.Cluster.DefaultNamespace = "default"
-		}
-		if cfg.Cluster.KubeAPIServer == "" {
-			if apiServer := os.Getenv("KUBERNETES_API_SERVER"); apiServer != "" {
-				cfg.Cluster.KubeAPIServer = apiServer
-			}
-		}
-	} else if os.Getenv("CLUSTER_STATUS_ENABLED") == "true" {
-		cfg.Cluster = &ClusterConfig{
-			Enabled:          true,
-			DefaultNamespace: "default",
-			KubeAPIServer:    os.Getenv("KUBERNETES_API_SERVER"),
-		}
-	}
+	cfg.ApplyEnvOverrides()
 
 	normalizeWebhook := func(w *WebhookConfig) {
 		if w.Endpoint == "" && w.URL != "" {
@@ -468,4 +409,156 @@ func (c *Config) appendServiceOrder(name string) {
 		}
 	}
 	c.ServiceOrder = append(c.ServiceOrder, name)
+}
+
+// OrderedServiceNames returns configured service keys in YAML declaration order followed by remaining sorted names.
+func (c *Config) OrderedServiceNames() []string {
+	if c == nil || len(c.Services) < 1 {
+		return nil
+	}
+	ordered := make([]string, 0, len(c.Services))
+	seen := make(map[string]bool, len(c.Services))
+	for _, name := range c.ServiceOrder {
+		if _, ok := c.Services[name]; ok && !seen[name] {
+			ordered = append(ordered, name)
+			seen[name] = true
+		}
+	}
+	var remaining []string
+	for name := range c.Services {
+		if !seen[name] {
+			remaining = append(remaining, name)
+		}
+	}
+	sort.Strings(remaining)
+	ordered = append(ordered, remaining...)
+	return ordered
+}
+
+// OrderedEnvironments returns environment names ordered by explicit priority then tier (prod -> preprod -> staging -> dev -> other).
+func OrderedEnvironments(svcCfg *ServiceConfig, globalPriority []string) []string {
+	if svcCfg == nil || len(svcCfg.Environments) < 1 {
+		return nil
+	}
+
+	priority := svcCfg.EnvironmentPriority
+	if len(priority) < 1 {
+		priority = globalPriority
+	}
+
+	allKeys := make([]string, 0, len(svcCfg.Environments))
+	for name := range svcCfg.Environments {
+		allKeys = append(allKeys, name)
+	}
+	sort.Strings(allKeys)
+
+	ordered := make([]string, 0, len(allKeys))
+	seen := make(map[string]bool, len(allKeys))
+
+	for _, p := range priority {
+		target := strings.TrimSpace(p)
+		for _, name := range allKeys {
+			if !seen[name] && strings.EqualFold(strings.TrimSpace(name), target) {
+				ordered = append(ordered, name)
+				seen[name] = true
+				break
+			}
+		}
+	}
+
+	var remaining []string
+	for _, name := range allKeys {
+		if !seen[name] {
+			remaining = append(remaining, name)
+		}
+	}
+	sort.SliceStable(remaining, func(i, j int) bool {
+		ri, rj := envTierRank(remaining[i]), envTierRank(remaining[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return remaining[i] < remaining[j]
+	})
+
+	ordered = append(ordered, remaining...)
+	return ordered
+}
+
+func envTierRank(name string) int {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "pre"):
+		return 2
+	case strings.Contains(lower, "prod") || strings.Contains(lower, "live") || lower == "main" || lower == "release":
+		return 1
+	case strings.Contains(lower, "stag"):
+		return 3
+	case strings.Contains(lower, "dev"):
+		return 4
+	default:
+		return 5
+	}
+}
+
+// ApplyEnvOverrides applies OAuth, auth mode, and cluster status environment overrides.
+func (cfg *Config) ApplyEnvOverrides() {
+	if cfg.Auth == nil {
+		cfg.Auth = &AuthConfig{}
+	}
+
+	if ghID := ReadSecretOrEnv("GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID_FILE"); ghID != "" {
+		if cfg.Auth.GitHub == nil {
+			cfg.Auth.GitHub = &OAuthProviderConfig{}
+		}
+		cfg.Auth.GitHub.ClientID = ghID
+	}
+	if ghSecret := ReadSecretOrEnv("GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_SECRET_FILE"); ghSecret != "" {
+		if cfg.Auth.GitHub == nil {
+			cfg.Auth.GitHub = &OAuthProviderConfig{}
+		}
+		cfg.Auth.GitHub.ClientSecret = ghSecret
+	}
+
+	if gID := ReadSecretOrEnv("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID_FILE"); gID != "" {
+		if cfg.Auth.Google == nil {
+			cfg.Auth.Google = &OAuthProviderConfig{}
+		}
+		cfg.Auth.Google.ClientID = gID
+	}
+	if gSecret := ReadSecretOrEnv("GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET_FILE"); gSecret != "" {
+		if cfg.Auth.Google == nil {
+			cfg.Auth.Google = &OAuthProviderConfig{}
+		}
+		cfg.Auth.Google.ClientSecret = gSecret
+	}
+
+	if prov := os.Getenv("AUTH_PROVIDER"); prov != "" {
+		cfg.Auth.Provider = prov
+	}
+
+	if os.Getenv("AUTH_DEV_MODE") == "true" || os.Getenv("DEV_MODE") == "true" {
+		cfg.Auth.DevMode = true
+	}
+
+	if cfg.Cluster != nil {
+		if os.Getenv("CLUSTER_STATUS_ENABLED") == "true" {
+			cfg.Cluster.Enabled = true
+		} else if os.Getenv("CLUSTER_STATUS_ENABLED") == "false" {
+			cfg.Cluster.Enabled = false
+		}
+		if cfg.Cluster.DefaultNamespace == "" {
+			cfg.Cluster.DefaultNamespace = "default"
+		}
+		if cfg.Cluster.KubeAPIServer == "" {
+			if apiServer := os.Getenv("KUBERNETES_API_SERVER"); apiServer != "" {
+				cfg.Cluster.KubeAPIServer = apiServer
+			}
+		}
+	} else if os.Getenv("CLUSTER_STATUS_ENABLED") == "true" {
+		cfg.Cluster = &ClusterConfig{
+			Enabled:          true,
+			DefaultNamespace: "default",
+			KubeAPIServer:    os.Getenv("KUBERNETES_API_SERVER"),
+		}
+	}
 }

@@ -1,122 +1,107 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { fetchAuthProviders, loginDev, API_BASE } from "../lib/api";
-  import type { AuthProvidersResponse } from "../types";
+    import {onMount} from 'svelte';
+    import {fetchAuthProviders, loginDev, API_BASE} from '../lib/api';
+    import type {AuthProvidersResponse} from '../types';
 
-  interface Props {
-    authError?: string;
-    onLoginSuccess?: () => void;
-  }
-
-  let { authError = "", onLoginSuccess }: Props = $props();
-
-  let loadingProviders = $state(true);
-  let providersInfo = $state<AuthProvidersResponse>({
-    providers: [],
-    dev_mode: false,
-    personas: [],
-  });
-  let errorMessage = $state("");
-  let devMenuOpen = $state(false);
-
-  let connectedProvider = $derived(
-    providersInfo.connected_provider || providersInfo.providers[0] || "dev",
-  );
-
-  onMount(async () => {
-    if (authError) {
-      errorMessage = authError;
-    }
-    // Check URL search params for auth error
-    if (typeof window !== "undefined") {
-      const urlParams = new URLSearchParams(window.location.search);
-      const err = urlParams.get("auth_error");
-      if (err) {
-        errorMessage = decodeURIComponent(err);
-        const newUrl = window.location.pathname;
-        window.history.replaceState(null, "", newUrl);
-      }
-    }
-
-    try {
-      const res = await fetchAuthProviders();
-      providersInfo = res;
-    } catch (err: any) {
-      console.warn("Failed to load auth providers", err);
-      // Fallback
-      providersInfo = {
-        providers: ["dev"],
-        connected_provider: "dev",
-        dev_mode: true,
-        personas: [
-          {
-            id: "dev_admin",
-            name: "Alex Rivera",
-            role: "Platform Admin",
-            description: "Full access",
-          },
-          {
-            id: "dev_billing",
-            name: "Sarah Chen",
-            role: "Billing Lead",
-            description: "Billing access",
-          },
-          {
-            id: "dev_guest",
-            name: "Guest Developer",
-            role: "Viewer",
-            description: "Read-only viewer",
-          },
-        ],
-      };
-    } finally {
-      loadingProviders = false;
-    }
-  });
-
-  async function loginWithProvider(providerName: string, personaId?: string) {
-    const currentPath = typeof window !== "undefined" ? (window.location.pathname + window.location.search) : "/";
-    const returnTo = currentPath !== "/" ? currentPath : (typeof localStorage !== "undefined" ? localStorage.getItem("deploystackr_return_to") || "" : "");
-    if (returnTo && typeof localStorage !== "undefined") {
-      localStorage.setItem("deploystackr_return_to", returnTo);
-    }
-
-    if (providerName === "dev") {
-      const targetPersona =
-        personaId || providersInfo.personas?.[0]?.id || "dev_admin";
-      try {
-        await loginDev(targetPersona);
-        if (returnTo && typeof window !== "undefined" && window.location.pathname === "/") {
-          window.history.replaceState(null, "", returnTo);
-        }
-        if (onLoginSuccess) {
-          onLoginSuccess();
-        } else {
-          window.location.reload();
-        }
-      } catch (e: any) {
-        errorMessage = e.message || "Login failed";
-      }
-      return;
-    }
-    const returnQuery = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : "";
-    const url = `${API_BASE}/auth/login/${encodeURIComponent(providerName)}${returnQuery}`;
-    window.location.href = url;
-  }
-
-  function clickOutside(node: HTMLElement, onOut: () => void) {
-    function handleClick(e: MouseEvent) {
-      if (!node.contains(e.target as Node)) {
-        onOut();
-      }
-    }
-    document.addEventListener("click", handleClick, true);
-    return {
-      destroy() {
-        document.removeEventListener("click", handleClick, true);
-      },
+    type Props = {
+        authError?: string;
+        onLoginSuccess?: () => void;
     };
-  }
+
+    let {authError = '', onLoginSuccess}: Props = $props();
+
+    let loadingProviders = $state(true);
+    let providersInfo = $state<AuthProvidersResponse>({
+        providers: [],
+        dev_mode: false,
+        personas: [],
+    });
+    let errorMessage = $state('');
+    let devMenuOpen = $state(false);
+
+    let connectedProvider = $derived(
+        providersInfo.connected_provider || providersInfo.providers[0] || 'dev'
+    );
+
+    onMount(() => {
+        if(authError) {
+            errorMessage = authError;
+        }
+        if(typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search);
+            const err = urlParams.get('auth_error');
+            if(err) {
+                errorMessage = decodeURIComponent(err);
+                window.history.replaceState(null, '', window.location.pathname);
+            }
+        }
+
+        fetchAuthProviders()
+            .then(res => {
+                providersInfo = res;
+            })
+            .catch(err => {
+                console.warn('Failed to load auth providers', err);
+                providersInfo = {
+                    providers: ['dev'],
+                    connected_provider: 'dev',
+                    dev_mode: true,
+                    personas: [
+                        {id: 'dev_admin', name: 'Alex Rivera', role: 'Platform Admin', description: 'Full access'},
+                        {id: 'dev_billing', name: 'Sarah Chen', role: 'Billing Lead', description: 'Billing access'},
+                        {id: 'dev_guest', name: 'Guest Developer', role: 'Viewer', description: 'Read-only viewer'},
+                    ],
+                };
+            })
+            .finally(() => {
+                loadingProviders = false;
+            });
+    });
+
+    function loginWithProvider(providerName: string, personaId?: string) {
+        const currentPath = typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : '/';
+        const returnTo = currentPath !== '/'
+            ? currentPath
+            : (typeof localStorage !== 'undefined' ? localStorage.getItem('deploystackr_return_to') || '' : '');
+        if(returnTo && typeof localStorage !== 'undefined') {
+            localStorage.setItem('deploystackr_return_to', returnTo);
+        }
+
+        if(providerName === 'dev') {
+            const targetPersona = personaId || providersInfo.personas?.[0]?.id || 'dev_admin';
+            loginDev(targetPersona)
+                .then(() => {
+                    if(returnTo && typeof window !== 'undefined' && window.location.pathname === '/') {
+                        window.history.replaceState(null, '', returnTo);
+                    }
+                    if(onLoginSuccess) {
+                        onLoginSuccess();
+                    } else {
+                        window.location.reload();
+                    }
+                })
+                .catch((e: any) => {
+                    errorMessage = e.message || 'Login failed';
+                });
+            return;
+        }
+        const returnQuery = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : '';
+        window.location.href = `${API_BASE}/auth/login/${encodeURIComponent(providerName)}${returnQuery}`;
+    }
+
+    function clickOutside(node: HTMLElement, onOut: () => void) {
+        function handleClick(e: MouseEvent) {
+            if(!node.contains(e.target as Node)) {
+                onOut();
+            }
+        }
+        document.addEventListener('click', handleClick, true);
+        return {
+            destroy() {
+                document.removeEventListener('click', handleClick, true);
+            },
+        };
+    }
 </script>
 
 <div class="login-container">

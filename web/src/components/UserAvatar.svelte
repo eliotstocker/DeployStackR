@@ -1,50 +1,40 @@
 <script lang="ts">
-  interface Props {
-    name?: string;
-    email?: string;
-    size?: number;
-  }
+    import {getInitials} from '../lib/format';
 
-  let { name, email, size = 16 }: Props = $props();
+    type Props = {
+        name?: string;
+        email?: string;
+        size?: number;
+    };
 
-  let imgFailed = $state(false);
+    let {name, email, size = 16}: Props = $props();
 
-  // If email is available and not a mock/local domain, try loading unavatar
-  let avatarUrl = $derived(
-    email && !email.endsWith('.local')
-      ? `https://unavatar.io/${encodeURIComponent(email)}?fallback=false`
-      : null
-  );
+    let imgFailed = $state(false);
 
-  let initials = $derived(getInitials(name, email));
-  let bgColor = $derived(getAvatarColor(name || email || ''));
+    //load unavatar for real (non-.local) addresses
+    let avatarUrl = $derived(
+        email && !email.endsWith('.local')
+            ? `https://unavatar.io/${encodeURIComponent(email)}?fallback=false`
+            : null
+    );
 
-  function getInitials(n?: string, e?: string): string {
-    if (n && n.trim()) {
-      const parts = n.trim().split(/\s+/);
-      if (parts.length >= 2) {
-        return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-      }
-      return n.slice(0, 2).toUpperCase();
+    let initials = $derived(getInitials(name || email, 'CI'));
+    let bgColor = $derived(getAvatarColor(name || email || ''));
+
+    function getAvatarColor(str: string): string {
+        if(!str) {
+            return '#64748b';
+        }
+        let hash = 0;
+        for(let i = 0; i < str.length; i++) {
+            hash = str.charCodeAt(i) + ((hash << 5) - hash);
+        }
+        const colors = [
+            '#0284c7', '#0d9488', '#10b981', '#06b6d4',
+            '#3b82f6', '#475569', '#334155', '#64748b', '#1e293b',
+        ];
+        return colors[Math.abs(hash) % colors.length];
     }
-    if (e && e.trim()) {
-      return e.slice(0, 2).toUpperCase();
-    }
-    return 'CI';
-  }
-
-  function getAvatarColor(str: string): string {
-    if (!str) return '#64748b';
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      hash = str.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const colors = [
-      '#0284c7', '#0d9488', '#10b981', '#06b6d4',
-      '#3b82f6', '#475569', '#334155', '#64748b', '#1e293b'
-    ];
-    return colors[Math.abs(hash) % colors.length];
-  }
 </script>
 
 <div

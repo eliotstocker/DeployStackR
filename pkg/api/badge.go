@@ -5,11 +5,11 @@ import (
 	"html"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"deploystackr/pkg/config"
+	"deploystackr/pkg/provider"
 )
 
 func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +127,7 @@ func (s *Server) buildEnvBadgeState(serviceName, envName string) envBadgeRow {
 	isOutdated := false
 	if envName != "" {
 		pendingPR := s.store.GetPendingPR(serviceName, envName)
-		if pendingPR != nil && activeVer != "unknown" && areVersionsEqual(activeVer, pendingPR.TargetVersion) {
+		if pendingPR != nil && activeVer != "unknown" && provider.AreVersionsEqual(activeVer, pendingPR.TargetVersion) {
 			pendingPR = nil
 		}
 
@@ -137,12 +137,12 @@ func (s *Server) buildEnvBadgeState(serviceName, envName string) envBadgeRow {
 
 		if activeVer != "unknown" && len(cachedVersions) > 0 {
 			latestVer := cachedVersions[0]
-			if areVersionsEqual(activeVer, latestVer) {
+			if provider.AreVersionsEqual(activeVer, latestVer) {
 				isUpToDate = true
 			} else {
 				foundIdx := -1
 				for idx, v := range cachedVersions {
-					if areVersionsEqual(v, activeVer) {
+					if provider.AreVersionsEqual(v, activeVer) {
 						foundIdx = idx
 						break
 					}
@@ -204,47 +204,11 @@ func serviceDisplayName(serviceName string, svcCfg *config.ServiceConfig, r *htt
 }
 
 func sortBadgeEnvs(svcCfg *config.ServiceConfig, cfg *config.Config) []string {
-	if svcCfg == nil || len(svcCfg.Environments) == 0 {
-		return nil
+	var globalPriority []string
+	if cfg != nil {
+		globalPriority = cfg.EnvironmentPriority
 	}
-
-	seen := make(map[string]bool, len(svcCfg.Environments))
-	ordered := make([]string, 0, len(svcCfg.Environments))
-
-	envPriority := svcCfg.EnvironmentPriority
-	if len(envPriority) == 0 && cfg != nil {
-		envPriority = cfg.EnvironmentPriority
-	}
-	for _, p := range envPriority {
-		for name := range svcCfg.Environments {
-			if !seen[name] && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(p)) {
-				ordered = append(ordered, name)
-				seen[name] = true
-			}
-		}
-	}
-
-	var remaining []string
-	for name := range svcCfg.Environments {
-		if !seen[name] {
-			remaining = append(remaining, name)
-		}
-	}
-	sort.Strings(remaining)
-
-	// Put prod-like environments ahead of other unprioritized envs
-	var prodLike, others []string
-	for _, name := range remaining {
-		lower := strings.ToLower(name)
-		if strings.Contains(lower, "prod") || strings.Contains(lower, "live") || lower == "main" || lower == "release" {
-			prodLike = append(prodLike, name)
-		} else {
-			others = append(others, name)
-		}
-	}
-	ordered = append(ordered, prodLike...)
-	ordered = append(ordered, others...)
-	return ordered
+	return config.OrderedEnvironments(svcCfg, globalPriority)
 }
 
 func resolveBadgeEnv(svcCfg *config.ServiceConfig, cfg *config.Config, envParam string) string {

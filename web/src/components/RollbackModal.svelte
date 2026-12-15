@@ -1,169 +1,133 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { promote, fetchHistory } from "../lib/api";
-  import type {
-    ServiceResponse,
-    DeploymentEvent,
-    AuthUser,
-    PromotionResult,
-  } from "../types";
-  import UserAvatar from "./UserAvatar.svelte";
+    import {onMount} from 'svelte';
+    import {promote, fetchHistory} from '../lib/api';
+    import {formatShortVersion as rawFormatShortVersion, getEnvBadgeClass, areVersionsEqual} from '../lib/envPriority';
+    import {formatRelative as rawFormatRelative, formatDate} from '../lib/format';
+    import type {
+        ServiceResponse,
+        DeploymentEvent,
+        AuthUser,
+        PromotionResult,
+    } from '../types';
+    import UserAvatar from './UserAvatar.svelte';
 
-  interface Props {
-    service: ServiceResponse;
-    envName: string;
-    events: DeploymentEvent[];
-    user?: AuthUser | null;
-    onClose: () => void;
-    onPromote: (
-      service: ServiceResponse,
-      envName?: string,
-      targetVersion?: string,
-    ) => void;
-    onSuccess: () => void;
-  }
+    type Props = {
+        service: ServiceResponse;
+        envName: string;
+        events: DeploymentEvent[];
+        user?: AuthUser | null;
+        onClose: () => void;
+        onPromote: (service: ServiceResponse, envName?: string, targetVersion?: string) => void;
+        onSuccess: () => void;
+    };
 
-  let {
-    service,
-    envName,
-    events,
-    user,
-    onClose,
-    onPromote,
-    onSuccess,
-  }: Props = $props();
+    let {
+        service,
+        envName,
+        events,
+        user,
+        onClose,
+        onPromote,
+        onSuccess,
+    }: Props = $props();
 
-  let localEvents = $state<DeploymentEvent[]>([]);
-  let loadingHistory = $state(false);
+    let localEvents = $state<DeploymentEvent[]>([]);
+    let loadingHistory = $state(false);
 
-  onMount(async () => {
-    if (events && events.length > 0) {
-      localEvents = events;
-    } else {
-      loadingHistory = true;
-      try {
-        const hist = await fetchHistory(service.service);
-        localEvents = hist?.[envName] || [];
-      } catch (err) {
-        console.warn("Failed to fetch history in RollbackModal", err);
-      } finally {
-        loadingHistory = false;
-      }
+    onMount(() => {
+        if(events && events.length > 0) {
+            localEvents = events;
+            return;
+        }
+        loadingHistory = true;
+        fetchHistory(service.service)
+            .then(hist => {
+                localEvents = hist?.[envName] || [];
+            })
+            .catch(err => {
+                console.warn('Failed to fetch history in RollbackModal', err);
+            })
+            .finally(() => {
+                loadingHistory = false;
+            });
+    });
+
+    $effect(() => {
+        if(events && events.length > 0 && localEvents.length < 1) {
+            localEvents = events;
+        }
+    });
+
+    let envView = $derived(service.environments?.[envName]);
+    let currentActiveVersion = $derived(envView?.active_version || '');
+    let writeStrategy = $derived(envView?.write_strategy || 'direct');
+    let canDeploy = $derived(
+        service.user_permissions?.[envName]?.can_deploy ?? true
+    );
+    let permReason = $derived(
+        service.user_permissions?.[envName]?.reason || ''
+    );
+
+    //keep only the last 5 deployments for quick rollback selection
+    let displayEvents = $derived(localEvents.slice(0, 5));
+
+    let confirmingEvent = $state<DeploymentEvent | null>(null);
+    let comment = $state('');
+    let submitting = $state(false);
+    let error = $state('');
+    let result = $state<PromotionResult | null>(null);
+
+    const formatShortVersion = (v?: string) => rawFormatShortVersion(v, 'none');
+    const formatRelative = (isoStr?: string) => rawFormatRelative(isoStr, 'Never');
+    const formatFullDate = (isoStr?: string) => formatDate(isoStr, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    }) || (isoStr ? isoStr : 'Unknown');
+
+    function isCurrentActive(event: DeploymentEvent): boolean {
+        return Boolean(event.is_active || areVersionsEqual(currentActiveVersion, event.version));
     }
-  });
 
-  $effect(() => {
-    if (events && events.length > 0 && localEvents.length === 0) {
-      localEvents = events;
+    function startRollback(event: DeploymentEvent) {
+        confirmingEvent = event;
+        comment = `Rollback ${envName} to ${formatShortVersion(event.version)}`;
+        error = '';
     }
-  });
 
-  let envView = $derived(service.environments?.[envName]);
-  let currentActiveVersion = $derived(envView?.active_version || "");
-  let writeStrategy = $derived(envView?.write_strategy || "direct");
-  let canDeploy = $derived(
-    service.user_permissions?.[envName]?.can_deploy ?? true,
-  );
-  let permReason = $derived(
-    service.user_permissions?.[envName]?.reason || "",
-  );
-
-  // Take the last ~5 deployments for this environment
-  let displayEvents = $derived(localEvents.slice(0, 5));
-
-  let confirmingEvent = $state<DeploymentEvent | null>(null);
-  let comment = $state("");
-  let submitting = $state(false);
-  let error = $state("");
-  let result = $state<PromotionResult | null>(null);
-
-  function formatShortVersion(v?: string): string {
-    if (!v || v === "unknown") return "none";
-    if (v.includes(":")) {
-      const parts = v.split(":");
-      return parts[parts.length - 1];
+    function cancelRollback() {
+        confirmingEvent = null;
+        comment = '';
+        error = '';
     }
-    return v;
-  }
 
-  function formatFullDate(isoStr?: string): string {
-    if (!isoStr) return "Unknown";
-    try {
-      const d = new Date(isoStr);
-      return d.toLocaleString(undefined, {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-    } catch {
-      return isoStr;
+    function handleExecuteRollback() {
+        if(!confirmingEvent) {
+            return;
+        }
+        submitting = true;
+        error = '';
+        promote({
+            service: service.service,
+            environment: envName,
+            target_version: confirmingEvent.version,
+            mode: writeStrategy,
+            comment: comment.trim() || `Rollback ${envName} to ${formatShortVersion(confirmingEvent.version)}`,
+            user: user?.name || 'DeployStackr User',
+        })
+            .then(res => {
+                result = res;
+                onSuccess();
+            })
+            .catch((err: any) => {
+                error = err.message || 'Rollback failed';
+            })
+            .finally(() => {
+                submitting = false;
+            });
     }
-  }
-
-  function formatRelative(isoStr?: string): string {
-    if (!isoStr) return "Never";
-    const d = new Date(isoStr);
-    const now = new Date();
-    const diffSec = Math.floor((now.getTime() - d.getTime()) / 1000);
-    if (diffSec < 60) return "just now";
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-    return `${Math.floor(diffSec / 86400)}d ago`;
-  }
-
-  function getEnvBadgeClass(name: string): string {
-    const lower = name.toLowerCase();
-    if (lower.includes("pre")) return "badge-preprod";
-    if (lower.includes("prod")) return "badge-prod";
-    if (lower.includes("stag")) return "badge-staging";
-    if (lower.includes("dev")) return "badge-dev";
-    return "badge-default";
-  }
-
-  function isCurrentActive(event: DeploymentEvent): boolean {
-    if (event.is_active) return true;
-    const cleanActive = formatShortVersion(currentActiveVersion);
-    const cleanEventVer = formatShortVersion(event.version);
-    return cleanActive === cleanEventVer;
-  }
-
-  function startRollback(event: DeploymentEvent) {
-    confirmingEvent = event;
-    comment = `Rollback ${envName} to ${formatShortVersion(event.version)}`;
-    error = "";
-  }
-
-  function cancelRollback() {
-    confirmingEvent = null;
-    comment = "";
-    error = "";
-  }
-
-  async function handleExecuteRollback() {
-    if (!confirmingEvent) return;
-    submitting = true;
-    error = "";
-    try {
-      const res = await promote({
-        service: service.service,
-        environment: envName,
-        target_version: confirmingEvent.version,
-        mode: writeStrategy,
-        comment:
-          comment.trim() ||
-          `Rollback ${envName} to ${formatShortVersion(confirmingEvent.version)}`,
-        user: user?.name || "DeployStackr User",
-      });
-      result = res;
-      onSuccess();
-    } catch (err: any) {
-      error = err.message || "Rollback failed";
-    } finally {
-      submitting = false;
-    }
-  }
 </script>
 
 <div

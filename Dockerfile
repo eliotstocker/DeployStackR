@@ -43,9 +43,6 @@ RUN addgroup -g 10001 -S appuser && \
 
 COPY --from=backend-builder /out/deploystackr /usr/local/bin/deploystackr
 
-COPY docker/git-askpass.sh /usr/local/bin/git-askpass.sh
-RUN chmod +x /usr/local/bin/git-askpass.sh
-
 USER appuser
 WORKDIR /home/appuser
 

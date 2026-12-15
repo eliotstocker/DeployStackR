@@ -69,9 +69,11 @@ func main() {
 				Branch: *gitopsBranch,
 			},
 			Services: make(map[string]*config.ServiceConfig),
-			Auth: &config.AuthConfig{
-				DevMode: true,
-			},
+			Auth:     &config.AuthConfig{},
+		}
+		cfg.ApplyEnvOverrides()
+		if cfg.Auth.GitHub == nil && cfg.Auth.Google == nil {
+			cfg.Auth.DevMode = true
 		}
 	} else if isRemoteConfig {
 		log.Printf("Loading remote config from: %s", *configPath)
