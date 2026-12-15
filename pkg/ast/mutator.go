@@ -5,7 +5,11 @@ import (
 	"strings"
 )
 
-// ExtractValue inspects YAML or JSON content and extracts the scalar at path.
+func isHCLFile(ext string) bool {
+	return ext == ".tf" || ext == ".tfvars" || ext == ".hcl"
+}
+
+// ExtractValue inspects YAML, JSON, or HCL content and extracts the scalar at path.
 func ExtractValue(content []byte, filename, path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if ext == ".json" {
@@ -13,6 +17,9 @@ func ExtractValue(content []byte, filename, path string) (string, error) {
 	}
 	if ext == ".yaml" || ext == ".yml" {
 		return ExtractYAMLValue(content, path)
+	}
+	if isHCLFile(ext) {
+		return ExtractHCLValue(content, path)
 	}
 
 	trimmed := strings.TrimSpace(string(content))
@@ -22,7 +29,7 @@ func ExtractValue(content []byte, filename, path string) (string, error) {
 	return ExtractYAMLValue(content, path)
 }
 
-// ExtractValues inspects YAML or JSON content and extracts all matching scalars at path.
+// ExtractValues inspects YAML, JSON, or HCL content and extracts all matching scalars at path.
 func ExtractValues(content []byte, filename, path string) ([]string, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if ext == ".json" {
@@ -30,6 +37,9 @@ func ExtractValues(content []byte, filename, path string) ([]string, error) {
 	}
 	if ext == ".yaml" || ext == ".yml" {
 		return ExtractYAMLValues(content, path)
+	}
+	if isHCLFile(ext) {
+		return ExtractHCLValues(content, path)
 	}
 
 	trimmed := strings.TrimSpace(string(content))
@@ -39,14 +49,14 @@ func ExtractValues(content []byte, filename, path string) ([]string, error) {
 	return ExtractYAMLValues(content, path)
 }
 
-// MutateContent modifies the scalar(s) at path in YAML or JSON, preserving formatting and comments.
+// MutateContent modifies the scalar(s) at path in YAML, JSON, or HCL, preserving formatting and comments.
 func MutateContent(content []byte, filename, path, newValue string) ([]byte, error) {
 	return MutateContentFunc(content, filename, path, func(string) string {
 		return newValue
 	})
 }
 
-// MutateContentFunc modifies all matching scalars at path in YAML or JSON using transform.
+// MutateContentFunc modifies all matching scalars at path in YAML, JSON, or HCL using transform.
 func MutateContentFunc(content []byte, filename, path string, transform func(oldVal string) string) ([]byte, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if ext == ".json" {
@@ -54,6 +64,9 @@ func MutateContentFunc(content []byte, filename, path string, transform func(old
 	}
 	if ext == ".yaml" || ext == ".yml" {
 		return MutateYAMLFunc(content, path, transform)
+	}
+	if isHCLFile(ext) {
+		return MutateHCLFunc(content, path, transform)
 	}
 
 	trimmed := strings.TrimSpace(string(content))
