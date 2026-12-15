@@ -189,6 +189,7 @@
 
   let liveClusterStatuses = $state<Record<string, ClusterStatus>>({});
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let lastPolledService = '';
 
   function getClusterStatus(envName: string, envView: EnvironmentView): ClusterStatus | undefined {
     return liveClusterStatuses[envName] || envView.cluster_status;
@@ -253,8 +254,8 @@
         try {
           const res = await fetchServiceStatus(service.service);
           liveClusterStatuses = res;
-          //stop polling once rollout completes or fails
-          const stillBusy = Object.values(res).some(s => s.status === 'progressing' || s.status === 'pending');
+          //stop polling once rollout completes, fails, or cluster status is unavailable
+          const stillBusy = Object.keys(res).length > 0 && Object.values(res).some(s => s.status === 'progressing' || s.status === 'pending');
           if(!stillBusy && pollTimer) {
             clearInterval(pollTimer);
             pollTimer = null;
@@ -271,14 +272,28 @@
 
   $effect(() => {
     const svcName = service.service;
+    if(svcName !== lastPolledService) {
+      lastPolledService = svcName;
+      liveClusterStatuses = {};
+      if(pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
     const envSnapshot = Object.entries(service.environments || {})
       .map(([k, v]) => `${k}:${v.active_version}:${v.cluster_status?.status || ''}:${v.pending_pr?.pr_number || ''}`)
       .join('|');
     if(svcName && envSnapshot !== undefined) {
       fetchServiceStatus(svcName)
         .then(res => {
+          if(service.service !== svcName) return;
           liveClusterStatuses = res;
-          checkAndPollStatuses();
+          if(Object.keys(res).length > 0) {
+            checkAndPollStatuses();
+          } else if(pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
         })
         .catch(() => {});
     }
@@ -501,37 +516,96 @@
     }
   });
 
-  async function loadDetails(svcName: string) {
-    loadingArtifacts = true;
-    expandedDiffVersion = null;
-    diffData = null;
-    releasePRs = {};
-    try {
-      const [vers, hist] = await Promise.all([
-        fetchVersions(svcName),
-        fetchHistory(svcName),
-      ]);
-      versions = Array.isArray(vers) ? vers : [];
-      historyMap = hist || {};
-      visibleCount = PAGE_SIZE;
-      if(tableWrapperEl) {
-        tableWrapperEl.scrollTop = 0;
-      }
-    } catch (err) {
-      console.error("Failed to load application details", err);
-    } finally {
-      loadingArtifacts = false;
-    }
+  const memoryVersionsCache = new Map<string, VersionInfo[]>();
 
-    // Fast synchronous extraction from changelogs already present
+  function getCachedVersions(svcName: string): VersionInfo[] | null {
+    const mem = memoryVersionsCache.get(svcName);
+    if(mem && mem.length > 0) {
+      return mem;
+    }
+    if(typeof window === 'undefined') {
+      return null;
+    }
+    try {
+      const raw = localStorage.getItem(`deploystackr_versions_cache:${svcName}`);
+      if(!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw);
+      if(Array.isArray(parsed) && parsed.length > 0) {
+        memoryVersionsCache.set(svcName, parsed);
+        return parsed;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function setCachedVersions(svcName: string, data: VersionInfo[]) {
+    memoryVersionsCache.set(svcName, data);
+    if(typeof window === 'undefined') {
+      return;
+    }
+    try {
+      localStorage.setItem(`deploystackr_versions_cache:${svcName}`, JSON.stringify(data));
+    } catch {
+      //ignore storage quota errors
+    }
+  }
+
+  function extractLocalReleasePRs(vers: VersionInfo[]): Record<string, number[]> {
     const localPRs: Record<string, number[]> = {};
-    for(const v of versions) {
+    for(const v of vers) {
       if(v.changelog) {
         const found = extractPRsFromText(v.changelog);
         if(found.length > 0) localPRs[v.version] = found;
       }
     }
-    releasePRs = localPRs;
+    return localPRs;
+  }
+
+  async function loadDetails(svcName: string) {
+    expandedDiffVersion = null;
+    diffData = null;
+
+    const cached = getCachedVersions(svcName);
+    if(cached) {
+      versions = cached;
+      releasePRs = extractLocalReleasePRs(cached);
+      loadingArtifacts = false;
+    } else {
+      versions = [];
+      releasePRs = {};
+      loadingArtifacts = true;
+    }
+
+    try {
+      const [vers, hist] = await Promise.all([
+        fetchVersions(svcName, true),
+        fetchHistory(svcName),
+      ]);
+      if(lastLoadedSvc !== svcName) {
+        return;
+      }
+      const fresh = Array.isArray(vers) ? vers : [];
+      versions = fresh;
+      setCachedVersions(svcName, fresh);
+      historyMap = hist || {};
+      if(!cached) {
+        visibleCount = PAGE_SIZE;
+        if(tableWrapperEl) {
+          tableWrapperEl.scrollTop = 0;
+        }
+      }
+      releasePRs = { ...extractLocalReleasePRs(fresh), ...releasePRs };
+    } catch (err) {
+      console.error("Failed to load application details", err);
+    } finally {
+      if(lastLoadedSvc === svcName) {
+        loadingArtifacts = false;
+      }
+    }
 
     // Background lazy fetch to enrich from backend
     fetchReleasePRs(svcName)
