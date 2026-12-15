@@ -8,6 +8,13 @@ dist/
 web/node_modules/
 site/demo/
 
+# Compiled static site (built by stackr-site)
+/site/*.html
+/site/assets/style.css
+/site/llms.txt
+/site/sitemap.xml
+/site/robots.txt
+
 # Demo / Scratch Git repos
 .demo-gitops/
 
