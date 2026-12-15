@@ -49,6 +49,43 @@ ingress:
           pathType: Prefix
   tls: []
 
+gateway:
+  # Render a Kubernetes Gateway API HTTPRoute (gateway.networking.k8s.io/v1).
+  # Set ingress.enabled=false and gateway.enabled=true to expose via Gateway API instead of Ingress.
+  enabled: false
+  annotations: {}
+  parentRefs: []
+  # - name: eg-gateway
+  #   namespace: envoy-gateway-system
+  hostnames: []
+  # - deploystackr.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+certificate:
+  # Optional cert-manager Certificate (cert-manager.io/v1), useful with Gateway API
+  # where TLS secrets are referenced on the Gateway.
+  enabled: false
+  annotations: {}
+  # Name of the Certificate and generated TLS Secret (defaults to <fullname>-tls)
+  secretName: ""
+  issuerRef:
+    name: ""
+    kind: ClusterIssuer
+    group: cert-manager.io
+  # Explicit DNS names (falls back to gateway.hostnames if empty)
+  dnsNames: []
+  # Optional Gateway API ReferenceGrant allowing the Gateway's namespace(s)
+  # to read ONLY the generated TLS Secret (not app auth secrets in the same namespace).
+  referenceGrant:
+    enabled: false
+    apiVersion: gateway.networking.k8s.io/v1
+    # Explicit Gateway namespaces (falls back to namespaces from gateway.parentRefs if empty)
+    fromNamespaces: []
+
 resources:
   requests:
     cpu: 100m

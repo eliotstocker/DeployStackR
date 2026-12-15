@@ -7,6 +7,11 @@ Access the dashboard at:
   http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
   {{- end }}
 {{- end }}
+{{- else if and .Values.gateway.enabled .Values.gateway.hostnames }}
+Access the dashboard via HTTPRoute at:
+{{- range .Values.gateway.hostnames }}
+  https://{{ . }}
+{{- end }}
 {{- else }}
 To access the dashboard locally, run:
   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "deploystackr.fullname" . }} 8080:{{ .Values.service.port }}

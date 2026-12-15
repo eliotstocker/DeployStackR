@@ -1,0 +1,60 @@
+{{- if .Values.certificate.enabled -}}
+{{- $secretName := .Values.certificate.secretName | default (printf "%s-tls" (include "deploystackr.fullname" .)) -}}
+{{- $dnsNames := .Values.certificate.dnsNames | default .Values.gateway.hostnames -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $secretName | quote }}
+  labels:
+    {{- include "deploystackr.labels" . | nindent 4 }}
+  {{- with .Values.certificate.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  secretName: {{ $secretName | quote }}
+  issuerRef:
+    name: {{ .Values.certificate.issuerRef.name | quote }}
+    kind: {{ .Values.certificate.issuerRef.kind | default "ClusterIssuer" | quote }}
+    {{- if .Values.certificate.issuerRef.group }}
+    group: {{ .Values.certificate.issuerRef.group | quote }}
+    {{- end }}
+  {{- with $dnsNames }}
+  dnsNames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- if .Values.certificate.referenceGrant.enabled }}
+{{- $fromNs := .Values.certificate.referenceGrant.fromNamespaces -}}
+{{- if not $fromNs -}}
+{{- $seen := dict -}}
+{{- $collected := list -}}
+{{- range .Values.gateway.parentRefs -}}
+  {{- if and .namespace (not (hasKey $seen .namespace)) -}}
+    {{- $_ := set $seen .namespace true -}}
+    {{- $collected = append $collected .namespace -}}
+  {{- end -}}
+{{- end -}}
+{{- $fromNs = $collected -}}
+{{- end -}}
+{{- if gt (len $fromNs) 0 }}
+---
+apiVersion: {{ .Values.certificate.referenceGrant.apiVersion | default "gateway.networking.k8s.io/v1" }}
+kind: ReferenceGrant
+metadata:
+  name: {{ printf "%s-gateway-grant" $secretName | quote }}
+  labels:
+    {{- include "deploystackr.labels" . | nindent 4 }}
+spec:
+  from:
+    {{- range $ns := $fromNs }}
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: {{ $ns | quote }}
+    {{- end }}
+  to:
+    - group: ""
+      kind: Secret
+      name: {{ $secretName | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

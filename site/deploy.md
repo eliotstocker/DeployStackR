@@ -229,6 +229,21 @@ ingress:
       hosts:
         - deploystackr.example.com
 
+# Or expose via Gateway API HTTPRoute instead of Ingress (ingress.enabled: false)
+# gateway:
+#   enabled: true
+#   parentRefs:
+#     - name: eg-gateway
+#       namespace: envoy-gateway-system
+#   hostnames:
+#     - deploystackr.example.com
+# certificate:
+#   enabled: true
+#   issuerRef:
+#     name: letsencrypt
+#   referenceGrant:
+#     enabled: true
+
 # Optional: read-only in-cluster Deployment rollout status (adds minimal RBAC)
 # clusterStatus:
 #   enabled: true
