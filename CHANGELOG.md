@@ -1,3 +1,10 @@
+# [1.7.0](https://github.com/eliotstocker/deploystackr/compare/v1.6.0...v1.7.0) (2026-12-15)
+
+
+### Features
+
+* **ast:** add HCL (.tf, .tfvars, .hcl) parser and mutator ([#4](https://github.com/eliotstocker/deploystackr/issues/4)) ([5fd42a7](https://github.com/eliotstocker/deploystackr/commit/5fd42a740a551809f12c16cdb1ab926611b7e188))
+
 # [1.6.0](https://github.com/eliotstocker/deploystackr/compare/v1.5.1...v1.6.0) (2026-12-15)
 
 
