@@ -1,3 +1,10 @@
+# [1.5.0](https://github.com/eliotstocker/deploystackr/compare/v1.4.2...v1.5.0) (2026-12-15)
+
+
+### Features
+
+* multi-target path support, multi-match selectors, and MCP options ([#3](https://github.com/eliotstocker/deploystackr/issues/3)) ([311ff62](https://github.com/eliotstocker/deploystackr/commit/311ff62b522b231ea5658bde380312961e63abf1))
+
 ## [1.4.2](https://github.com/eliotstocker/deploystackr/compare/v1.4.1...v1.4.2) (2026-11-15)
 
 
