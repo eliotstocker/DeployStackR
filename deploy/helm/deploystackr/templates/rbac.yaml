@@ -1,0 +1,60 @@
+{{- if and .Values.clusterStatus.enabled .Values.clusterStatus.createRbac -}}
+{{- if gt (len .Values.clusterStatus.namespaces) 0 -}}
+{{- range $ns := .Values.clusterStatus.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "deploystackr.fullname" $ }}-status
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "deploystackr.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "deploystackr.fullname" $ }}-status
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "deploystackr.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "deploystackr.fullname" $ }}-status
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "deploystackr.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace | quote }}
+{{- end }}
+{{- else -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "deploystackr.fullname" . }}-{{ .Release.Namespace }}-status
+  labels:
+    {{- include "deploystackr.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "deploystackr.fullname" . }}-{{ .Release.Namespace }}-status
+  labels:
+    {{- include "deploystackr.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "deploystackr.fullname" . }}-{{ .Release.Namespace }}-status
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "deploystackr.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- end }}
+{{- end }}

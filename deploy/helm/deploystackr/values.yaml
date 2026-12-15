@@ -177,6 +177,14 @@ externalSecrets:
     key: ""
     property: ""
 
+clusterStatus:
+  # Opt-in read-only Kubernetes Deployment status tracking (sets CLUSTER_STATUS_ENABLED=true
+  # and automounts the ServiceAccount token). Leave namespaces empty for cluster-wide
+  # read-only access, or list specific namespaces to create scoped Roles/RoleBindings.
+  enabled: false
+  createRbac: true
+  namespaces: []
+
 persistence:
   # Optional PVC cache for bare Git clones (uses emptyDir and RollingUpdate when false)
   enabled: false

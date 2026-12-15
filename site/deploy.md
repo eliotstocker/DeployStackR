@@ -229,6 +229,11 @@ ingress:
       hosts:
         - deploystackr.example.com
 
+# Optional: read-only in-cluster Deployment rollout status (adds minimal RBAC)
+# clusterStatus:
+#   enabled: true
+#   namespaces: ["production", "staging"] # omit for cluster-wide read-only access
+
 # Optional: persist bare Git clones across restarts (uses emptyDir by default)
 # persistence:
 #   enabled: true

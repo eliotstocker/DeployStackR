@@ -83,6 +83,10 @@ spec:
             - name: POLL_INTERVAL
               value: {{ .Values.gitops.pollInterval | quote }}
             {{- end }}
+            {{- if .Values.clusterStatus.enabled }}
+            - name: CLUSTER_STATUS_ENABLED
+              value: "true"
+            {{- end }}
             {{- if $githubOAuthSecret }}
             - name: AUTH_PROVIDER
               value: "github"
