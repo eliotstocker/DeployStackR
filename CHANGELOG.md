@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/eliotstocker/deploystackr/compare/v1.7.0...v1.8.0) (2026-12-16)
+
+
+### Features
+
+* **mcp:** add OAuth 2.1 (CIMD) login with existing auth providers ([#7](https://github.com/eliotstocker/deploystackr/issues/7)) ([b891c58](https://github.com/eliotstocker/deploystackr/commit/b891c58c0bb3239d1baed4c2297e61f5d29fbd5f))
+
 # [1.7.0](https://github.com/eliotstocker/deploystackr/compare/v1.6.0...v1.7.0) (2026-12-15)
 
 
