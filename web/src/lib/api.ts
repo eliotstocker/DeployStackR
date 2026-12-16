@@ -32,15 +32,34 @@ export const API_BASE: string =
         ? 'http://localhost:8080/api'
         : '/api');
 
+function readErrorDetail(res: Response): Promise<string> {
+    return res.text()
+        .catch(() => '')
+        .then(raw => {
+            const text = raw.trim();
+            if(text.length > 0) {
+                try {
+                    const data = JSON.parse(text);
+                    if(data && typeof data.error === 'string' && data.error.trim()) {
+                        return data.error.trim();
+                    }
+                } catch(_) {
+                    //fall back to raw text for non-json gateway errors
+                    if(!text.startsWith('<')) {
+                        return `HTTP ${res.status}: ${text.slice(0, 200)}`;
+                    }
+                }
+            }
+            return res.statusText ? `${res.status} ${res.statusText}` : `HTTP ${res.status}`;
+        });
+}
+
 function request<T>(path: string, errorMsg: string, init?: RequestInit): Promise<T> {
     return fetch(`${API_BASE}${path}`, {credentials: 'include', ...init}).then(res => {
         if(!res.ok) {
-            return res.json()
-                .catch(() => null)
-                .then(data => {
-                    const detail = data && typeof data.error === 'string' && data.error.trim();
-                    throw new Error(detail ? `${errorMsg}: ${detail}` : `${errorMsg}: ${res.statusText}`);
-                });
+            return readErrorDetail(res).then(detail => {
+                throw new Error(`${errorMsg}: ${detail}`);
+            });
         }
         return res.json() as Promise<T>;
     });
@@ -104,18 +123,10 @@ export function fetchDiff(service: string, fromVersion?: string, toVersion?: str
 }
 
 export function promote(payload: PromotionRequest): Promise<PromotionResult> {
-    return fetch(`${API_BASE}/promote`, {
+    return request<PromotionResult>('/promote', 'Promotion failed', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        credentials: 'include',
         body: JSON.stringify(payload)
-    }).then(res => {
-        return res.json().then(data => {
-            if(!res.ok) {
-                throw new Error(data.error || 'Promotion failed');
-            }
-            return data as PromotionResult;
-        });
     });
 }
 

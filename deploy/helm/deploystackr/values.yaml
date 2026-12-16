@@ -64,6 +64,11 @@ gateway:
         - path:
             type: PathPrefix
             value: /
+  # Optional Gateway API v1.2+ rule timeouts (not set by default for v1.0/v1.1 CRD compatibility):
+  #   timeouts:
+  #     request: "60s"
+  #     backendRequest: "60s"
+  # For MCP (/mcp, /api/mcp) or long-lived watch streams, add a rule with request: "0s" and backendRequest: "0s".
 
 certificate:
   # Optional cert-manager Certificate (cert-manager.io/v1), useful with Gateway API
