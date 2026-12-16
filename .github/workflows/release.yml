@@ -26,10 +26,6 @@ jobs:
   release:
     needs: test
     runs-on: ubuntu-latest
-    outputs:
-      new_release_published: ${{ steps.semantic.outputs.new_release_published }}
-      new_release_version: ${{ steps.semantic.outputs.new_release_version }}
-      new_release_git_tag: ${{ steps.semantic.outputs.new_release_git_tag }}
 
     steps:
       - name: Checkout repository
@@ -38,29 +34,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Release (version bump + GitHub release + CHANGELOG.md)
-        id: semantic
-        uses: cycjimmy/semantic-release-action@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
         with:
-          extra_plugins: |
-            @semantic-release/changelog
-            @semantic-release/git
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          node-version: 24
 
-  docker:
-    needs: release
-    if: needs.release.outputs.new_release_published == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
-          ref: ${{ needs.release.outputs.new_release_git_tag }}
+          go-version-file: go.mod
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -81,25 +66,21 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ghcr.io/${{ env.IMAGE_NAME }}
-            ${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest
-            type=semver,pattern={{version}},value=${{ needs.release.outputs.new_release_git_tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release.outputs.new_release_git_tag }}
+      - name: Log in Helm to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      - name: Build and push container image
-        uses: docker/build-push-action@v6
+      - name: Expose GitHub Runtime for Docker Buildx cache
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: Release (images, chart, binaries, changelog & GitHub release)
+        uses: cycjimmy/semantic-release-action@v4
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          extra_plugins: |
+            @semantic-release/changelog
+            @semantic-release/exec
+            @semantic-release/git
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}

@@ -1,0 +1,20 @@
+DeployStackr is installed!
+
+{{- if .Values.ingress.enabled }}
+Access the dashboard at:
+{{- range $host := .Values.ingress.hosts }}
+  {{- range .paths }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
+  {{- end }}
+{{- end }}
+{{- else if and .Values.gateway.enabled .Values.gateway.hostnames }}
+Access the dashboard via HTTPRoute at:
+{{- range .Values.gateway.hostnames }}
+  https://{{ . }}
+{{- end }}
+{{- else }}
+To access the dashboard locally, run:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "deploystackr.fullname" . }} 8080:{{ .Values.service.port }}
+
+Then open http://localhost:8080 in your browser.
+{{- end }}

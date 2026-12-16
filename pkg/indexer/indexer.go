@@ -456,14 +456,13 @@ func (idx *Indexer) discoverOpenPRs(ctx context.Context) {
 	}
 
 	openPRsByNumber := make(map[int]bool)
+	checkedRepos := make(map[string]bool)
 
 	for repoURL := range repoMap {
 		if !strings.Contains(repoURL, "github.com") {
 			continue
 		}
-		cleanRepo := strings.TrimPrefix(repoURL, "git@github.com:")
-		cleanRepo = strings.TrimPrefix(cleanRepo, "https://github.com/")
-		cleanRepo = strings.TrimSuffix(cleanRepo, ".git")
+		cleanRepo := git.CleanRepoSlug(repoURL)
 
 		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/pulls?state=open&per_page=50", cleanRepo)
 		req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
@@ -505,6 +504,7 @@ func (idx *Indexer) discoverOpenPRs(ctx context.Context) {
 			continue
 		}
 		resp.Body.Close()
+		checkedRepos[repoURL] = true
 
 		for _, ghPR := range ghPRs {
 			headRef := ghPR.Head.Ref
@@ -576,10 +576,16 @@ func (idx *Indexer) discoverOpenPRs(ctx context.Context) {
 		}
 	}
 
-	// Reconcile store pending PRs: if any PR recorded in store is no longer open on GitHub, clear it
+	// Reconcile store pending PRs only for repos whose GitHub query succeeded
 	allPending := idx.store.GetAllPendingPRs()
 	for _, p := range allPending {
-		if p.PRNumber > 0 && !openPRsByNumber[p.PRNumber] {
+		targetRepo := idx.cfg.GitOps.Repo
+		if svcCfg, ok := idx.cfg.Services[p.Service]; ok && svcCfg != nil {
+			if envCfg, ok := svcCfg.Environments[p.Environment]; ok && envCfg != nil && envCfg.Repo != "" {
+				targetRepo = envCfg.Repo
+			}
+		}
+		if p.PRNumber > 0 && checkedRepos[targetRepo] && !openPRsByNumber[p.PRNumber] {
 			log.Printf("[indexer] Clearing stale pending PR #%d for %s/%s (no longer open on GitHub)", p.PRNumber, p.Service, p.Environment)
 			idx.store.ClearPendingPR(p.Service, p.Environment)
 		}

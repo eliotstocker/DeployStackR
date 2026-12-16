@@ -8,6 +8,9 @@
 
 The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. Safely bump version strings or image tags in any YAML, JSON, or HCL file in Git with 1 click, preview exact commit diffs, and inspect audit tenure with zero database overhead.
 
+> **Note on Creation & AI Assistance:**  
+> The idea, problem definition, and architectural direction behind `DeployStackr` were conceived, designed, and guided by human engineers. The underlying implementation, unit/E2E test suites, deployment manifests, and documentation were developed with strong assistance and augmentation from AI. All code is reviewed by humans before release.
+
 [Live Demo](https://deploystac.kr/demo/) | [Website](https://deploystac.kr)
 
 ---
@@ -62,20 +65,24 @@ target:
 
 ## Quick Setup
 
-### 1. Install & Run
+### 1. Deploy & Run
 
-**Binary (macOS / Linux):**
+**Kubernetes (Helm):**
 
 ```bash
-curl -fsSL https://deploystac.kr/install.sh | bash
-deploystackr -gitops git@github.com:my-org/gitops-manifests.git
+helm upgrade --install deploystackr oci://ghcr.io/eliotstocker/charts/deploystackr \
+  --namespace deploystackr --create-namespace \
+  --set gitops.repo="git@github.com:my-org/gitops-manifests.git"
 ```
+
+See the [Deploy Guide](https://deploystac.kr/deploy.html), [`deploy/helm/deploystackr/`](deploy/helm/deploystackr/), and [`values.yaml`](deploy/helm/deploystackr/values.yaml) for GitHub OAuth, repository secrets, ingress, persistence, and inline config options.
 
 **Docker:**
 
 ```bash
 docker run -p 8080:8080 \
   -e GITOPS_REPO="git@github.com:my-org/gitops-manifests.git" \
+  -e GITHUB_TOKEN="ghp_yourToken" \
   -v ~/.ssh/id_rsa:/etc/deploystackr/ssh/id_rsa:ro \
   -v deploystackr_scratch:/data/scratch \
   eliotstocker/deploystackr:latest
@@ -89,7 +96,7 @@ CGO_ENABLED=0 go build -o deploystackr ./cmd/server
 ./deploystackr -gitops git@github.com:my-org/gitops-manifests.git
 ```
 
-Open `http://localhost:8080`. For Kubernetes manifests, see [`deploy/kubernetes/`](deploy/kubernetes/).
+Open `http://localhost:8080`.
 
 ### 2. Configure `.deploystackr.yaml`
 

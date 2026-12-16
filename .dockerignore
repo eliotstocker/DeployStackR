@@ -6,7 +6,6 @@ web/dist
 deploystackr
 *.exe
 *.test
-screenshots
 site
 tmp
 .demo-gitops

@@ -12,10 +12,11 @@
     "gradientTo": "#f43f5e"
   },
   "nav": [
-    { "label": "Philosophy", "href": "#philosophy" },
+    { "label": "Philosophy", "href": "/#philosophy" },
+    { "label": "Deploy", "href": "deploy.html" },
+    { "label": "Examples", "href": "examples.html" },
     { "label": "Live Demo", "href": "/demo/" },
-    { "label": "Features", "href": "#features" },
-    { "label": "MCP", "href": "#mcp" },
+    { "label": "MCP", "href": "/#mcp" },
     { "label": "GitHub", "href": "https://github.com/eliotstocker/deploystackr", "primary": true }
   ]
 }

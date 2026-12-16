@@ -715,7 +715,3 @@ func TestMCPEndpointOnAPIServer(t *testing.T) {
 		t.Fatalf("expected 404 on /mcp/unknown, got %d", notFoundRec.Code)
 	}
 }
-
-
-
-

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"deploystackr/pkg/config"
@@ -48,69 +47,11 @@ func NormalizeRepoSlug(raw string) string {
 }
 
 func OrderedServiceNames(cfg *config.Config) []string {
-	if cfg == nil || len(cfg.Services) < 1 {
-		return nil
-	}
-
-	ordered := make([]string, 0, len(cfg.Services))
-	seen := make(map[string]bool, len(cfg.Services))
-
-	for _, name := range cfg.ServiceOrder {
-		if _, ok := cfg.Services[name]; ok && !seen[name] {
-			ordered = append(ordered, name)
-			seen[name] = true
-		}
-	}
-
-	var remaining []string
-	for name := range cfg.Services {
-		if !seen[name] {
-			remaining = append(remaining, name)
-		}
-	}
-	sort.Strings(remaining)
-	ordered = append(ordered, remaining...)
-	return ordered
+	return cfg.OrderedServiceNames()
 }
 
 func OrderedEnvironments(svcCfg *config.ServiceConfig, globalPriority []string) []string {
-	if svcCfg == nil || len(svcCfg.Environments) < 1 {
-		return nil
-	}
-
-	priority := svcCfg.EnvironmentPriority
-	if len(priority) < 1 {
-		priority = globalPriority
-	}
-
-	ordered := make([]string, 0, len(svcCfg.Environments))
-	seen := make(map[string]bool, len(svcCfg.Environments))
-
-	var allKeys []string
-	for name := range svcCfg.Environments {
-		allKeys = append(allKeys, name)
-	}
-	sort.Strings(allKeys)
-
-	for _, p := range priority {
-		target := strings.TrimSpace(p)
-		for _, name := range allKeys {
-			if !seen[name] && strings.EqualFold(strings.TrimSpace(name), target) {
-				ordered = append(ordered, name)
-				seen[name] = true
-				break
-			}
-		}
-	}
-
-	for _, name := range allKeys {
-		if !seen[name] {
-			ordered = append(ordered, name)
-			seen[name] = true
-		}
-	}
-
-	return ordered
+	return config.OrderedEnvironments(svcCfg, globalPriority)
 }
 
 func ResolveServices(cfg *config.Config, service, contextRepo string) ([]ResolvedService, error) {
@@ -124,7 +65,7 @@ func ResolveServices(cfg *config.Config, service, contextRepo string) ([]Resolve
 		return []ResolvedService{}, nil
 	}
 
-	ordered := OrderedServiceNames(cfg)
+	ordered := cfg.OrderedServiceNames()
 
 	if service == "" && contextRepo == "" {
 		res := make([]ResolvedService, 0, len(ordered))
@@ -269,7 +210,7 @@ func ResolveEnvironment(svcName string, svcCfg *config.ServiceConfig, env string
 		return "", nil, fmt.Errorf("no environments configured for service '%s'", svcName)
 	}
 
-	orderedEnvs := OrderedEnvironments(svcCfg, nil)
+	orderedEnvs := config.OrderedEnvironments(svcCfg, nil)
 	env = strings.TrimSpace(env)
 
 	if env == "" {
@@ -291,30 +232,4 @@ func ResolveEnvironment(svcName string, svcCfg *config.ServiceConfig, env string
 	}
 
 	return "", nil, fmt.Errorf("environment '%s' not found for service '%s' (available: %s)", env, svcName, strings.Join(orderedEnvs, ", "))
-}
-
-func ExtractVersionTag(v string) string {
-	v = strings.TrimSpace(v)
-	if idx := strings.LastIndex(v, ":"); idx > -1 {
-		v = v[idx+1:]
-	}
-	if idx := strings.Index(v, "@"); idx > -1 {
-		v = v[:idx]
-	}
-	return strings.TrimPrefix(v, "v")
-}
-
-func AreVersionsEqual(v1, v2 string) bool {
-	if v1 == v2 {
-		return true
-	}
-	t1 := ExtractVersionTag(v1)
-	t2 := ExtractVersionTag(v2)
-	if t1 != "" && t1 == t2 {
-		return true
-	}
-	if (v1 != "" && strings.HasSuffix(v1, ":"+v2)) || (v2 != "" && strings.HasSuffix(v2, ":"+v1)) {
-		return true
-	}
-	return false
 }

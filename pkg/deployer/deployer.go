@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"log"
 	"net/http"
 	"os"
@@ -13,10 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"text/template"
 	"time"
 
 	"deploystackr/pkg/ast"
 	"deploystackr/pkg/config"
+	"deploystackr/pkg/git"
 	"deploystackr/pkg/indexer"
 	"deploystackr/pkg/store"
 )
@@ -172,7 +173,9 @@ func (m *Manager) Promote(ctx context.Context, req PromotionRequest) (*Promotion
 		m.bgWG.Add(1)
 		go func() {
 			defer m.bgWG.Done()
-			_ = m.indexer.ReindexService(context.Background(), req.Service)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			_ = m.indexer.ReindexService(bgCtx, req.Service)
 		}()
 	}
 
@@ -225,12 +228,17 @@ func (d *DirectCommitDeployer) Promote(ctx context.Context, req PromotionRequest
 		return nil, err
 	}
 
+	shortSHA := sha
+	if len(shortSHA) > 7 {
+		shortSHA = shortSHA[:7]
+	}
+
 	return &PromotionResult{
 		Success:    true,
 		Mode:       "direct",
 		CommitSHA:  sha,
 		Branch:     d.envCfg.Branch,
-		Message:    fmt.Sprintf("Promoted %s in %s to %s via direct commit (%s)", req.Service, req.Environment, req.TargetVersion, sha[:7]),
+		Message:    fmt.Sprintf("Promoted %s in %s to %s via direct commit (%s)", req.Service, req.Environment, req.TargetVersion, shortSHA),
 		TargetFile: d.envCfg.Target.File,
 		OldVersion: oldVal,
 		NewVersion: req.TargetVersion,
@@ -388,7 +396,7 @@ func commitAndPush(ctx context.Context, workDir, branch, commitMsg, authorName, 
 	return sha, nil
 }
 
-func renderTemplate(tmplStr, defaultTmpl string, data interface{}) string {
+func renderTemplate(tmplStr, defaultTmpl string, data any) string {
 	if tmplStr == "" {
 		tmplStr = defaultTmpl
 	}
@@ -481,10 +489,7 @@ func createPullRequest(ctx context.Context, repoURL, headBranch, baseBranch, tit
 		token = config.GetGitHubToken()
 	}
 	if token != "" && (strings.Contains(repoURL, "github.com") || !strings.Contains(repoURL, "gitlab")) {
-		// Parse owner/repo
-		cleanRepo := strings.TrimPrefix(repoURL, "git@github.com:")
-		cleanRepo = strings.TrimPrefix(cleanRepo, "https://github.com/")
-		cleanRepo = strings.TrimSuffix(cleanRepo, ".git")
+		cleanRepo := git.CleanRepoSlug(repoURL)
 
 		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/pulls", cleanRepo)
 		payload := map[string]string{

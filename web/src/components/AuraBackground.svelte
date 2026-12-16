@@ -1,39 +1,35 @@
 <script lang="ts">
-  import { onMount, onDestroy, type Snippet } from "svelte";
+    import {onMount, onDestroy, type Snippet} from 'svelte';
 
-  /**
-   * Component Props
-   */
-  interface Props {
-    children?: Snippet;
-    dark?: boolean;
-    theme?: string;
-    speed?: number;
-    diffusion?: number; // "High Diffusion" default
-    opacity?: number | null; // null defaults to 0.25 (light) and 0.15 (dark)
-    interactive?: boolean;
-    showNoise?: boolean;
-    className?: string;
-  }
+    type Props = {
+        children?: Snippet;
+        dark?: boolean;
+        theme?: string;
+        speed?: number;
+        diffusion?: number;
+        opacity?: number | null;
+        interactive?: boolean;
+        showNoise?: boolean;
+        className?: string;
+    };
 
-  let {
-    children,
-    dark = false,
-    theme,
-    speed = 0.25,
-    diffusion = 1.75,
-    opacity = null,
-    interactive = true,
-    showNoise = true,
-    className = "",
-  }: Props = $props();
+    let {
+        children,
+        dark = false,
+        theme,
+        speed = 0.25,
+        diffusion = 1.75,
+        opacity = null,
+        interactive = true,
+        showNoise = true,
+        className = '',
+    }: Props = $props();
 
-  // Curated color themes: calibrated translucent RGB values for harmonious blending
-  export interface ColorTheme {
-    name: string;
-    light: number[][];
-    dark: number[][];
-  }
+    export type ColorTheme = {
+        name: string;
+        light: number[][];
+        dark: number[][];
+    };
 
   export const THEMES: ColorTheme[] = [
     {

@@ -83,17 +83,17 @@ type PRMergedEvent struct {
 
 // DeliveryRecord captures outgoing webhook execution details for observability and diagnostics.
 type DeliveryRecord struct {
-	ID         string            `json:"id"`
-	Event      string            `json:"event"`
-	Service    string            `json:"service,omitempty"`
-	Endpoint   string            `json:"endpoint"`
-	Method     string            `json:"method"`
-	StatusCode int               `json:"status_code"`
-	Success    bool              `json:"success"`
-	Error      string            `json:"error,omitempty"`
-	Payload    string            `json:"payload"`
-	DurationMs int64             `json:"duration_ms"`
-	Timestamp  time.Time         `json:"timestamp"`
+	ID         string    `json:"id"`
+	Event      string    `json:"event"`
+	Service    string    `json:"service,omitempty"`
+	Endpoint   string    `json:"endpoint"`
+	Method     string    `json:"method"`
+	StatusCode int       `json:"status_code"`
+	Success    bool      `json:"success"`
+	Error      string    `json:"error,omitempty"`
+	Payload    string    `json:"payload"`
+	DurationMs int64     `json:"duration_ms"`
+	Timestamp  time.Time `json:"timestamp"`
 }
 
 // Dispatcher manages sending outgoing webhooks configured globally or per-service.
@@ -141,7 +141,7 @@ func (d *Dispatcher) recordDelivery(rec DeliveryRecord) {
 }
 
 // Dispatch triggers matching webhooks asynchronously.
-func (d *Dispatcher) Dispatch(event string, data interface{}, serviceName string) {
+func (d *Dispatcher) Dispatch(event string, data any, serviceName string) {
 	d.mu.RLock()
 	cfg := d.cfg
 	d.mu.RUnlock()
@@ -181,17 +181,17 @@ func (d *Dispatcher) Dispatch(event string, data interface{}, serviceName string
 }
 
 // SendDirect synchronously executes a webhook configuration (useful for testing).
-func (d *Dispatcher) SendDirect(ctx context.Context, hook config.WebhookConfig, event string, data interface{}, serviceName string) DeliveryRecord {
+func (d *Dispatcher) SendDirect(ctx context.Context, hook config.WebhookConfig, event string, data any, serviceName string) DeliveryRecord {
 	return d.executeWebhook(ctx, hook, event, data, serviceName)
 }
 
-func (d *Dispatcher) sendWebhook(hook config.WebhookConfig, event string, data interface{}, serviceName string) {
+func (d *Dispatcher) sendWebhook(hook config.WebhookConfig, event string, data any, serviceName string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	d.executeWebhook(ctx, hook, event, data, serviceName)
 }
 
-func (d *Dispatcher) executeWebhook(ctx context.Context, hook config.WebhookConfig, event string, data interface{}, serviceName string) DeliveryRecord {
+func (d *Dispatcher) executeWebhook(ctx context.Context, hook config.WebhookConfig, event string, data any, serviceName string) DeliveryRecord {
 	start := time.Now()
 	rec := DeliveryRecord{
 		ID:        randomID(),

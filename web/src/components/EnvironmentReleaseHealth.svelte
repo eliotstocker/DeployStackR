@@ -34,12 +34,20 @@
 
   let filteredServices = $derived(
     services.filter(s => {
-      if(!filterQuery.trim()) return true;
+      if(!filterQuery.trim()) {
+        return true;
+      }
       const q = filterQuery.toLowerCase().trim();
-      if(s.service.toLowerCase().includes(q)) return true;
-      if(s.display_name && s.display_name.toLowerCase().includes(q)) return true;
+      if(s.service.toLowerCase().includes(q)) {
+        return true;
+      }
+      if(s.display_name && s.display_name.toLowerCase().includes(q)) {
+        return true;
+      }
       const st = getTopEnvStatus(s);
-      if(st && st.environment && st.environment.toLowerCase().includes(q)) return true;
+      if(st && st.environment && st.environment.toLowerCase().includes(q)) {
+        return true;
+      }
       return false;
     })
   );

@@ -345,3 +345,102 @@ func SniffDeploymentManifest(manifestYAML []byte) (name, namespace string, ok bo
 	}
 	return "", "", false
 }
+
+// ResolveStatus resolves deployment target metadata (including optional manifest sniffing) and queries cluster rollout status.
+func (c *Checker) ResolveStatus(
+	ctx context.Context,
+	svcName, envName, expectedVersion string,
+	svcCfg *config.ServiceConfig,
+	envCfg *config.EnvironmentConfig,
+	readManifest func(context.Context) ([]byte, error),
+) *Status {
+	if c == nil || !c.IsAvailable() {
+		return nil
+	}
+	if envCfg != nil && envCfg.StatusCheck != nil && envCfg.StatusCheck.Enabled != nil && !*envCfg.StatusCheck.Enabled {
+		return nil
+	}
+	if svcCfg != nil && svcCfg.StatusCheck != nil && svcCfg.StatusCheck.Enabled != nil && !*svcCfg.StatusCheck.Enabled {
+		return nil
+	}
+
+	deployment := ""
+	namespace := ""
+	if envCfg != nil && envCfg.StatusCheck != nil {
+		deployment = envCfg.StatusCheck.Deployment
+		namespace = envCfg.StatusCheck.Namespace
+	}
+	if deployment == "" && svcCfg != nil && svcCfg.StatusCheck != nil {
+		deployment = svcCfg.StatusCheck.Deployment
+	}
+	if namespace == "" && svcCfg != nil && svcCfg.StatusCheck != nil {
+		namespace = svcCfg.StatusCheck.Namespace
+	}
+
+	if (deployment == "" || namespace == "") && readManifest != nil {
+		if data, err := readManifest(ctx); err == nil {
+			if dName, dNs, ok := SniffDeploymentManifest(data); ok {
+				if deployment == "" {
+					deployment = dName
+				}
+				if namespace == "" && dNs != "" {
+					namespace = dNs
+				}
+			}
+		}
+	}
+
+	if deployment == "" {
+		deployment = svcName
+	}
+	if namespace == "" {
+		namespace = c.DefaultNamespace()
+	}
+
+	st, err := c.GetDeploymentStatus(ctx, namespace, deployment, expectedVersion)
+	if err != nil {
+		return nil
+	}
+	return st
+}
+
+// Watch polls checkFn until the rollout becomes ready, fails, or hits timeoutSec.
+func Watch(
+	ctx context.Context,
+	timeoutSec int,
+	pollInterval time.Duration,
+	checkFn func(context.Context) *Status,
+	onTick func(*Status),
+) (*Status, error) {
+	watchCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	var lastStatus *Status
+	for {
+		st := checkFn(watchCtx)
+		if st != nil {
+			lastStatus = st
+			if onTick != nil {
+				onTick(st)
+			}
+			if st.Status == "ready" {
+				return st, nil
+			}
+			if st.Status == "degraded" || st.Status == "error" {
+				return st, fmt.Errorf("deployment %s: %s", st.Status, st.Message)
+			}
+		}
+
+		select {
+		case <-watchCtx.Done():
+			if lastStatus != nil {
+				return lastStatus, fmt.Errorf("timed out waiting for deployment to reach ready state (status: %s, message: %s)", lastStatus.Status, lastStatus.Message)
+			}
+			return nil, fmt.Errorf("timed out waiting for deployment to reach ready state")
+		case <-ticker.C:
+		}
+	}
+}

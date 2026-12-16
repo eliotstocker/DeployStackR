@@ -1,0 +1,217 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "deploystackr.fullname" . }}
+  labels:
+    {{- include "deploystackr.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: {{ ternary "Recreate" "RollingUpdate" .Values.persistence.enabled }}
+  selector:
+    matchLabels:
+      {{- include "deploystackr.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- $hasInlineConfig := and .Values.config.content (not .Values.config.existingConfigMap) }}
+      {{- $hasInlineToken := and .Values.auth.githubToken.value (not .Values.auth.githubToken.existingSecret) (not (and .Values.externalSecrets.enabled .Values.externalSecrets.githubToken.enabled)) }}
+      {{- $githubOAuthSecret := include "deploystackr.githubOAuthSecretName" . }}
+      {{- $googleOAuthSecret := include "deploystackr.googleOAuthSecretName" . }}
+      {{- $sshKeySecret := include "deploystackr.sshKeySecretName" . }}
+      {{- $sshKeyFile := .Values.auth.sshKey.keyFile }}
+      {{- if and (not $sshKeyFile) .Values.externalSecrets.enabled .Values.externalSecrets.sshKey.enabled }}
+        {{- $sshKeyFile = .Values.externalSecrets.sshKey.keyFile | default "id_ed25519" }}
+      {{- end }}
+      {{- $gpgKeySecret := include "deploystackr.gpgKeySecretName" . }}
+      {{- $registryAuthSecret := include "deploystackr.registryAuthSecretName" . }}
+      {{- $hasGithubToken := or .Values.auth.githubToken.existingSecret .Values.auth.githubToken.value (and .Values.externalSecrets.enabled .Values.externalSecrets.githubToken.enabled) }}
+      {{- if or $hasInlineConfig $hasInlineToken .Values.podAnnotations }}
+      annotations:
+        {{- if $hasInlineConfig }}
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if $hasInlineToken }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      labels:
+        {{- include "deploystackr.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "deploystackr.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: SCRATCH_DIR
+              value: {{ .Values.persistence.mountPath | quote }}
+            - name: CONFIG_PATH
+              {{- if or .Values.config.existingConfigMap .Values.config.content }}
+              value: "/etc/deploystackr/config.yaml"
+              {{- else if .Values.gitops.repo }}
+              value: ""
+              {{- else }}
+              value: "{{ .Values.persistence.mountPath }}/config.yaml"
+              {{- end }}
+            {{- if .Values.gitops.repo }}
+            - name: GITOPS_REPO
+              value: {{ .Values.gitops.repo | quote }}
+            - name: GITOPS_BRANCH
+              value: {{ .Values.gitops.branch | default "main" | quote }}
+            {{- end }}
+            {{- if .Values.gitops.pollInterval }}
+            - name: POLL_INTERVAL
+              value: {{ .Values.gitops.pollInterval | quote }}
+            {{- end }}
+            {{- if .Values.clusterStatus.enabled }}
+            - name: CLUSTER_STATUS_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if $githubOAuthSecret }}
+            - name: AUTH_PROVIDER
+              value: "github"
+            - name: GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $githubOAuthSecret }}
+                  key: {{ .Values.auth.githubOAuth.clientIdKey | default "client-id" }}
+            - name: GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $githubOAuthSecret }}
+                  key: {{ .Values.auth.githubOAuth.clientSecretKey | default "client-secret" }}
+            {{- else if $googleOAuthSecret }}
+            - name: AUTH_PROVIDER
+              value: "google"
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $googleOAuthSecret }}
+                  key: {{ .Values.auth.googleOAuth.clientIdKey | default "client-id" }}
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $googleOAuthSecret }}
+                  key: {{ .Values.auth.googleOAuth.clientSecretKey | default "client-secret" }}
+            {{- end }}
+            {{- if $hasGithubToken }}
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "deploystackr.githubTokenSecretName" . }}
+                  key: {{ .Values.auth.githubToken.secretKey | default "token" }}
+            {{- end }}
+            {{- if and $sshKeySecret $sshKeyFile }}
+            - name: SSH_KEY_PATH
+              value: "/etc/deploystackr/ssh/{{ $sshKeyFile }}"
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: scratch
+              mountPath: {{ .Values.persistence.mountPath | quote }}
+            {{- if or .Values.config.existingConfigMap .Values.config.content }}
+            - name: config
+              mountPath: /etc/deploystackr/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            {{- end }}
+            {{- if $sshKeySecret }}
+            - name: ssh-key
+              mountPath: /etc/deploystackr/ssh
+              readOnly: true
+            {{- end }}
+            {{- if $gpgKeySecret }}
+            - name: gpg-key
+              mountPath: /etc/deploystackr/gpg
+              readOnly: true
+            {{- end }}
+            {{- if $registryAuthSecret }}
+            - name: registry-auth
+              mountPath: /etc/deploystackr/registry
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: scratch
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "deploystackr.pvcName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if or .Values.config.existingConfigMap .Values.config.content }}
+        - name: config
+          configMap:
+            name: {{ include "deploystackr.configMapName" . }}
+        {{- end }}
+        {{- if $sshKeySecret }}
+        - name: ssh-key
+          secret:
+            secretName: {{ $sshKeySecret }}
+            defaultMode: 0400
+        {{- end }}
+        {{- if $gpgKeySecret }}
+        - name: gpg-key
+          secret:
+            secretName: {{ $gpgKeySecret }}
+            defaultMode: 0400
+        {{- end }}
+        {{- if $registryAuthSecret }}
+        - name: registry-auth
+          secret:
+            secretName: {{ $registryAuthSecret }}
+            defaultMode: 0400
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

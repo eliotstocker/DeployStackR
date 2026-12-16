@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"deploystackr/pkg/auth"
@@ -18,6 +17,7 @@ import (
 	"deploystackr/pkg/indexer"
 	"deploystackr/pkg/provider"
 	"deploystackr/pkg/store"
+	"deploystackr/pkg/version"
 	"deploystackr/pkg/webhook"
 )
 
@@ -40,6 +40,7 @@ type Deps struct {
 	Dispatcher     *webhook.Dispatcher
 	Auth           *auth.AuthManager
 	ClusterChecker func() *cluster.Checker
+	Enricher       *provider.ContextEnricher
 }
 
 type ToolAnnotations struct {
@@ -51,10 +52,10 @@ type ToolAnnotations struct {
 }
 
 type Tool struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description"`
-	InputSchema map[string]interface{} `json:"inputSchema"`
-	Annotations *ToolAnnotations       `json:"annotations,omitempty"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	InputSchema map[string]any   `json:"inputSchema"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
 
 type ContentBlock struct {
@@ -73,9 +74,7 @@ type Server struct {
 	deps     Deps
 	tools    []Tool
 	handlers map[string]toolHandler
-
-	contextVersionsMu    sync.Mutex
-	contextVersionsCache map[string][]provider.VersionInfo
+	enricher *provider.ContextEnricher
 }
 
 type rpcRequest struct {
@@ -88,14 +87,14 @@ type rpcRequest struct {
 type rpcResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
-	Result  interface{}     `json:"result,omitempty"`
+	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
 type rpcError struct {
-	Code    int         `json:"code"`
-	Message string      `json:"message"`
-	Data    interface{} `json:"data,omitempty"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 type authContextKey struct{}
@@ -115,10 +114,14 @@ func authFromContext(ctx context.Context) requestAuth {
 }
 
 func NewServer(deps Deps) *Server {
+	enricher := deps.Enricher
+	if enricher == nil {
+		enricher = provider.NewContextEnricher()
+	}
 	s := &Server{
-		deps:                 deps,
-		handlers:             make(map[string]toolHandler),
-		contextVersionsCache: make(map[string][]provider.VersionInfo),
+		deps:     deps,
+		handlers: make(map[string]toolHandler),
+		enricher: enricher,
 	}
 	s.registerTools()
 	return s
@@ -256,18 +259,18 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      id,
-			Result: map[string]interface{}{
+			Result: map[string]any{
 				"protocolVersion": protoVer,
-				"capabilities": map[string]interface{}{
-					"tools": map[string]interface{}{
+				"capabilities": map[string]any{
+					"tools": map[string]any{
 						"listChanged": false,
 					},
 				},
-				"serverInfo": map[string]interface{}{
+				"serverInfo": map[string]any{
 					"name":    "deploystackr",
-					"version": "1.0.0",
+					"version": version.Version,
 				},
-				"instructions": "DeployStackr is a GitOps promotion dashboard and version promotion trigger. Use list_services for lightweight discovery of configured services, get_deployed to inspect active GitOps-declared versions, get_history for paginated promotion audit history, get_deploy_queue to inspect open promotion PRs and unpromoted upstream candidate versions (and optionally older past deployables via include_past), get_version_diff to compare commits between versions (with optional include_full_messages for full commit bodies), and promote to trigger a GitOps promotion via direct commit or Pull Request. Tools allow choosing a target by service name ('service') or context repository ('context_repo').",
+				"instructions": "DeployStackr is a GitOps promotion dashboard and version promotion trigger. Use list_services for lightweight discovery of configured services, get_deployed to inspect active GitOps-declared versions, get_history for paginated promotion audit history, get_deploy_queue to inspect open promotion PRs and unpromoted upstream candidate versions (and optionally older past deployables via include_past), get_version_diff to compare commits between versions (pass 'environment' and 'to_version' without 'from_version' to compare directly against that environment's currently deployed version, with optional include_full_messages for full commit bodies), and promote to trigger a GitOps promotion via direct commit or Pull Request. Tools allow choosing a target by service name ('service') or context repository ('context_repo').",
 			},
 		}, true
 
@@ -275,15 +278,15 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      id,
-			Result:  map[string]interface{}{},
+			Result:  map[string]any{},
 		}, true
 
 	case "resources/list":
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      id,
-			Result: map[string]interface{}{
-				"resources": []interface{}{},
+			Result: map[string]any{
+				"resources": []any{},
 			},
 		}, true
 
@@ -291,8 +294,8 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      id,
-			Result: map[string]interface{}{
-				"prompts": []interface{}{},
+			Result: map[string]any{
+				"prompts": []any{},
 			},
 		}, true
 
@@ -300,7 +303,7 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      id,
-			Result: map[string]interface{}{
+			Result: map[string]any{
 				"tools": s.tools,
 			},
 		}, true

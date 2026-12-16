@@ -409,15 +409,15 @@ func expandJSONSegments(curr any, segments []PathSegment, prefix []PathSegment) 
 }
 
 func matchJSONFilter(item any, expr *FilterExpr) bool {
-	if(item == nil || expr == nil || len(expr.Predicates) < 1) {
+	if item == nil || expr == nil || len(expr.Predicates) < 1 {
 		return false
 	}
 	for _, pred := range expr.Predicates {
 		matched := evalJSONPredicate(item, pred)
-		if(expr.IsOr && matched) {
+		if expr.IsOr && matched {
 			return true
 		}
-		if(!expr.IsOr && !matched) {
+		if !expr.IsOr && !matched {
 			return false
 		}
 	}
@@ -426,13 +426,13 @@ func matchJSONFilter(item any, expr *FilterExpr) bool {
 
 func evalJSONPredicate(item any, pred FilterPredicate) bool {
 	val, exists := extractJSONSubpathValue(item, pred.SubPath)
-	if(pred.Op == OpExists) {
-		if(pred.Negated) {
+	if pred.Op == OpExists {
+		if pred.Negated {
 			return !exists || val == "" || val == "null" || val == "false"
 		}
 		return exists && val != "" && val != "null" && val != "false"
 	}
-	if(!exists) {
+	if !exists {
 		return false
 	}
 
@@ -444,28 +444,28 @@ func evalJSONPredicate(item any, pred FilterPredicate) bool {
 	case OpLess:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 < num2
 		}
 		return val < pred.Value
 	case OpLessEqual:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 <= num2
 		}
 		return val <= pred.Value
 	case OpGreater:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 > num2
 		}
 		return val > pred.Value
 	case OpGreaterEqual:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 >= num2
 		}
 		return val >= pred.Value
@@ -478,11 +478,11 @@ func extractJSONSubpathValue(item any, subpath []string) (string, bool) {
 	curr := item
 	for _, p := range subpath {
 		m, ok := curr.(map[string]any)
-		if(!ok) {
+		if !ok {
 			return "", false
 		}
 		val, exists := m[p]
-		if(!exists) {
+		if !exists {
 			return "", false
 		}
 		curr = val

@@ -1,185 +1,174 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import type { ServiceResponse, AuthUser } from '../types';
-  import ServiceIcon from './ServiceIcon.svelte';
-  import SourceIcon from './SourceIcon.svelte';
-  import UserMenu from './UserMenu.svelte';
-  import { sortEnvironments, getTopEnvStatus, formatShortVersion } from '../lib/envPriority';
+    import {onMount} from 'svelte';
+    import type {ServiceResponse, AuthUser} from '../types';
+    import ServiceIcon from './ServiceIcon.svelte';
+    import SourceIcon from './SourceIcon.svelte';
+    import UserMenu from './UserMenu.svelte';
+    import {sortEnvironments, getTopEnvStatus, formatShortVersion, getEnvBadgeClass} from '../lib/envPriority';
+    import {portal} from '../lib/format';
 
-  interface Props {
-    services: ServiceResponse[];
-    selectedService: string;
-    searchQuery: string;
-    isCollapsed?: boolean;
-    isDark?: boolean;
-    isMobile?: boolean;
-    currentView?: 'list' | 'overview';
-    user?: AuthUser | null;
-    onLogout?: () => void;
-    onToggleTheme?: () => void;
-    onSelectService: (serviceName: string) => void;
-    onSearchChange: (query: string) => void;
-    onToggleCollapse?: () => void;
-    onViewChange?: (view: 'list' | 'overview') => void;
-  }
+    type Props = {
+        services: ServiceResponse[];
+        selectedService: string;
+        searchQuery: string;
+        isCollapsed?: boolean;
+        isDark?: boolean;
+        isMobile?: boolean;
+        currentView?: 'list' | 'overview';
+        user?: AuthUser | null;
+        onLogout?: () => void;
+        onToggleTheme?: () => void;
+        onSelectService: (serviceName: string) => void;
+        onSearchChange: (query: string) => void;
+        onToggleCollapse?: () => void;
+        onViewChange?: (view: 'list' | 'overview') => void;
+    };
 
-  let {
-    services,
-    selectedService,
-    searchQuery,
-    isCollapsed = false,
-    isDark = false,
-    isMobile = false,
-    currentView = 'list',
-    user,
-    onLogout,
-    onToggleTheme,
-    onSelectService,
-    onSearchChange,
-    onToggleCollapse,
-    onViewChange
-  }: Props = $props();
+    type TooltipData = {
+        text: string;
+        version?: string;
+        badgeClass?: string;
+        top: number;
+        left: number;
+    };
 
-  let behindCount = $derived(
-    services.filter(s => {
-      const st = getTopEnvStatus(s);
-      return st && !st.is_up_to_date;
-    }).length
-  );
+    let {
+        services,
+        selectedService,
+        searchQuery,
+        isCollapsed = false,
+        isDark = false,
+        isMobile = false,
+        currentView = 'list',
+        user,
+        onLogout,
+        onToggleTheme,
+        onSelectService,
+        onSearchChange,
+        onToggleCollapse,
+        onViewChange,
+    }: Props = $props();
 
-  let filtered = $derived(
-    services.filter((s) => {
-      if (!searchQuery) return true;
-      const q = searchQuery.toLowerCase();
-      if (s.service.toLowerCase().includes(q)) return true;
-      if (s.display_name && s.display_name.toLowerCase().includes(q)) return true;
-      if (s.source?.repository?.toLowerCase().includes(q)) return true;
-      const envs = Object.keys(s.environments || {});
-      return envs.some((e) => e.toLowerCase().includes(q));
-    })
-  );
+    let behindCount = $derived(
+        services.filter(s => {
+            const st = getTopEnvStatus(s);
+            return st && !st.is_up_to_date;
+        }).length
+    );
 
-  function getPrimaryEnvInfo(svc: ServiceResponse): { env: string; version: string } {
-    const sorted = sortEnvironments(svc.environments || {}, svc.environment_priority);
-    //find first environment with an active version
-    const withActive = sorted.find(([_, view]) => view.active_version && view.active_version !== 'unknown' && view.active_version !== 'none');
-    if(withActive) {
-      return { env: withActive[0], version: withActive[1].active_version };
-    }
-    if(sorted.length > 0) {
-      return { env: sorted[0][0], version: sorted[0][1].active_version || 'none' };
-    }
-    return { env: 'env', version: 'none' };
-  }
+    let filtered = $derived(
+        services.filter(s => {
+            if(!searchQuery) {
+                return true;
+            }
+            const q = searchQuery.toLowerCase();
+            if(s.service.toLowerCase().includes(q)) {
+                return true;
+            }
+            if(s.display_name && s.display_name.toLowerCase().includes(q)) {
+                return true;
+            }
+            if(s.source?.repository?.toLowerCase().includes(q)) {
+                return true;
+            }
+            return Object.keys(s.environments || {}).some(e => e.toLowerCase().includes(q));
+        })
+    );
 
-  function getOtherEnvs(svc: ServiceResponse, primaryEnv: string) {
-    const sorted = sortEnvironments(svc.environments || {}, svc.environment_priority);
-    return sorted.filter(([name]) => name !== primaryEnv);
-  }
-
-  function getEnvBadgeClass(envName: string): string {
-    const lower = envName.toLowerCase();
-    if (lower.includes('pre')) return 'badge-preprod';
-    if (lower.includes('prod')) return 'badge-prod';
-    if (lower.includes('stag')) return 'badge-staging';
-    if (lower.includes('dev')) return 'badge-dev';
-    return 'badge-default';
-  }
-
-  type TooltipData = {
-    text: string;
-    version?: string;
-    badgeClass?: string;
-    top: number;
-    left: number;
-  };
-
-  let tooltipData = $state<TooltipData | null>(null);
-  let hoverTimer: any = null;
-
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        if(node.parentNode) {
-          node.parentNode.removeChild(node);
+    function getPrimaryEnvInfo(svc: ServiceResponse): {env: string; version: string} {
+        const sorted = sortEnvironments(svc.environments || {}, svc.environment_priority);
+        const withActive = sorted.find(([_, view]) => view.active_version && view.active_version !== 'unknown' && view.active_version !== 'none');
+        if(withActive) {
+            return {env: withActive[0], version: withActive[1].active_version};
         }
-      }
-    };
-  }
-
-  function showTooltip(e: MouseEvent, text: string, version?: string, badgeClass?: string) {
-    if(!isCollapsed) return;
-    clearTimeout(hoverTimer);
-    const current = e.currentTarget as HTMLElement;
-    const icon = current.querySelector('.app-icon-circle') || current.querySelector('svg') || current;
-    const rect = icon.getBoundingClientRect();
-    const top = rect.top + rect.height / 2;
-    const left = rect.right + 14;
-    hoverTimer = setTimeout(() => {
-      tooltipData = {text, version, badgeClass, top, left};
-    }, 1000);
-  }
-
-  function hideTooltip() {
-    clearTimeout(hoverTimer);
-    if(tooltipData) {
-      tooltipData = null;
+        if(sorted.length > 0) {
+            return {env: sorted[0][0], version: sorted[0][1].active_version || 'none'};
+        }
+        return {env: 'env', version: 'none'};
     }
-  }
 
-  let deferredInstallPrompt = $state<any>(null);
-  let isStandalone = $state(false);
-
-  function handleBeforeInstallPrompt(e: Event) {
-    e.preventDefault();
-    deferredInstallPrompt = e;
-  }
-
-  function handleAppInstalled() {
-    deferredInstallPrompt = null;
-    isStandalone = true;
-  }
-
-  onMount(() => {
-    // Check if already in standalone display mode
-    if (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true) {
-      isStandalone = true;
+    function getOtherEnvs(svc: ServiceResponse, primaryEnv: string) {
+        const sorted = sortEnvironments(svc.environments || {}, svc.environment_priority);
+        return sorted.filter(([name]) => name !== primaryEnv);
     }
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
-    };
-  });
 
-  async function triggerInstallPrompt() {
-    if (!deferredInstallPrompt) {
-      // Fallback instruction for browsers like Safari iOS/Desktop
-      alert('To install DeployStackr, tap Share and choose "Add to Home Screen" or use your browser\'s Install option.');
-      return;
-    }
-    deferredInstallPrompt.prompt();
-    const { outcome } = await deferredInstallPrompt.userChoice;
-    if (outcome === 'accepted') {
-      deferredInstallPrompt = null;
-    }
-  }
+    let tooltipData = $state<TooltipData | null>(null);
+    let hoverTimer: any = null;
 
-  $effect(() => {
-    if(!isCollapsed) {
-      hideTooltip();
+    function showTooltip(e: MouseEvent, text: string, version?: string, badgeClass?: string) {
+        if(!isCollapsed) {
+            return;
+        }
+        clearTimeout(hoverTimer);
+        const current = e.currentTarget as HTMLElement;
+        const icon = current.querySelector('.app-icon-circle') || current.querySelector('svg') || current;
+        const rect = icon.getBoundingClientRect();
+        const top = rect.top + rect.height / 2;
+        const left = rect.right + 14;
+        hoverTimer = setTimeout(() => {
+            tooltipData = {text, version, badgeClass, top, left};
+        }, 1000);
     }
-    const handleDismiss = () => hideTooltip();
-    window.addEventListener('scroll', handleDismiss, { passive: true });
-    window.addEventListener('resize', handleDismiss, { passive: true });
-    return () => {
-      clearTimeout(hoverTimer);
-      window.removeEventListener('scroll', handleDismiss);
-      window.removeEventListener('resize', handleDismiss);
-    };
-  });
+
+    function hideTooltip() {
+        clearTimeout(hoverTimer);
+        if(tooltipData) {
+            tooltipData = null;
+        }
+    }
+
+    let deferredInstallPrompt = $state<any>(null);
+    let isStandalone = $state(false);
+
+    function handleBeforeInstallPrompt(e: Event) {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+    }
+
+    function handleAppInstalled() {
+        deferredInstallPrompt = null;
+        isStandalone = true;
+    }
+
+    onMount(() => {
+        if(window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true) {
+            isStandalone = true;
+        }
+        window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+        window.addEventListener('appinstalled', handleAppInstalled);
+        return () => {
+            window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+            window.removeEventListener('appinstalled', handleAppInstalled);
+        };
+    });
+
+    function triggerInstallPrompt() {
+        if(!deferredInstallPrompt) {
+            //fallback instruction for Safari iOS/Desktop
+            alert('To install DeployStackr, tap Share and choose "Add to Home Screen" or use your browser\'s Install option.');
+            return;
+        }
+        deferredInstallPrompt.prompt();
+        deferredInstallPrompt.userChoice.then(({outcome}: {outcome: string}) => {
+            if(outcome === 'accepted') {
+                deferredInstallPrompt = null;
+            }
+        });
+    }
+
+    $effect(() => {
+        if(!isCollapsed) {
+            hideTooltip();
+        }
+        const handleDismiss = () => hideTooltip();
+        window.addEventListener('scroll', handleDismiss, {passive: true});
+        window.addEventListener('resize', handleDismiss, {passive: true});
+        return () => {
+            clearTimeout(hoverTimer);
+            window.removeEventListener('scroll', handleDismiss);
+            window.removeEventListener('resize', handleDismiss);
+        };
+    });
 </script>
 
 <aside class="app-list-pane" class:collapsed={isCollapsed}>

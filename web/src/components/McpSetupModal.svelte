@@ -1,64 +1,61 @@
 <script lang="ts">
-  type Props = {
-    provider?: string;
-    onClose: () => void;
-  };
+    import {portal, copyToClipboard} from '../lib/format';
 
-  let { provider = '', onClose }: Props = $props();
-
-  let mcpUrl = $derived(
-    typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp'
-  );
-
-  let clientConfig = $derived(
-    JSON.stringify(
-      {
-        mcpServers: {
-          deploystackr: {
-            url: mcpUrl,
-            headers: {
-              Authorization: 'Bearer YOUR_GITHUB_TOKEN'
-            }
-          }
-        }
-      },
-      null,
-      2
-    )
-  );
-
-  let copiedUrl = $state(false);
-  let copiedConfig = $state(false);
-
-  function portal(node: HTMLElement) {
-    if(typeof document !== 'undefined') {
-      document.body.appendChild(node);
-    }
-    return {
-      destroy() {
-        node.remove();
-      }
+    type Props = {
+        provider?: string;
+        onClose: () => void;
     };
-  }
 
-  function copyText(text: string, which: 'url' | 'config') {
-    if(typeof navigator === 'undefined' || !navigator.clipboard) return;
-    navigator.clipboard.writeText(text).then(() => {
-      if(which === 'url') {
-        copiedUrl = true;
-        setTimeout(() => (copiedUrl = false), 1600);
-      } else {
-        copiedConfig = true;
-        setTimeout(() => (copiedConfig = false), 1600);
-      }
-    });
-  }
+    let {provider = '', onClose}: Props = $props();
 
-  function handleKeydown(e: KeyboardEvent) {
-    if(e.key === 'Escape') {
-      onClose();
+    let mcpUrl = $derived(
+        typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp'
+    );
+
+    let clientConfig = $derived(
+        JSON.stringify(
+            {
+                mcpServers: {
+                    deploystackr: {
+                        url: mcpUrl,
+                        headers: {
+                            Authorization: 'Bearer YOUR_GITHUB_TOKEN',
+                        },
+                    },
+                },
+            },
+            null,
+            2
+        )
+    );
+
+    let copiedUrl = $state(false);
+    let copiedConfig = $state(false);
+
+    function copyText(text: string, which: 'url' | 'config') {
+        copyToClipboard(text).then(ok => {
+            if(!ok) {
+                return;
+            }
+            if(which === 'url') {
+                copiedUrl = true;
+                setTimeout(() => {
+                    copiedUrl = false;
+                }, 1600);
+            } else {
+                copiedConfig = true;
+                setTimeout(() => {
+                    copiedConfig = false;
+                }, 1600);
+            }
+        });
     }
-  }
+
+    function handleKeydown(e: KeyboardEvent) {
+        if(e.key === 'Escape') {
+            onClose();
+        }
+    }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />

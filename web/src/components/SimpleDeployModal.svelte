@@ -1,119 +1,118 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { fetchVersions, promote } from "../lib/api";
-  import type { ServiceResponse, VersionInfo, PromotionResult } from "../types";
+    import {onMount} from 'svelte';
+    import {fetchVersions, promote} from '../lib/api';
+    import {formatShortVersion} from '../lib/envPriority';
+    import type {ServiceResponse, VersionInfo, PromotionResult} from '../types';
 
-  interface Props {
-    service: ServiceResponse;
-    initialEnv?: string;
-    initialVersion?: string;
-    onClose: () => void;
-    onSuccess?: (res: PromotionResult) => void;
-  }
+    type Props = {
+        service: ServiceResponse;
+        initialEnv?: string;
+        initialVersion?: string;
+        onClose: () => void;
+        onSuccess?: (res: PromotionResult) => void;
+    };
 
-  let { service, initialEnv, initialVersion, onClose, onSuccess }: Props =
-    $props();
+    let {service, initialEnv, initialVersion, onClose, onSuccess}: Props = $props();
 
-  let environments = $derived(Object.keys(service.environments || {}));
-  let selectedEnv = $derived(
-    initialEnv || (environments.length > 0 ? environments[0] : ""),
-  );
+    let environments = $derived(Object.keys(service.environments || {}));
+    let selectedEnv = $derived(
+        initialEnv || (environments.length > 0 ? environments[0] : '')
+    );
 
-  let activeEnvView = $derived(service.environments?.[selectedEnv]);
-  let currentActiveVersion = $derived(activeEnvView?.active_version || "");
-  let defaultStrategy = $derived(activeEnvView?.write_strategy || "direct");
+    let activeEnvView = $derived(service.environments?.[selectedEnv]);
+    let currentActiveVersion = $derived(activeEnvView?.active_version || '');
+    let defaultStrategy = $derived(activeEnvView?.write_strategy || 'direct');
 
-  let versions = $state<VersionInfo[]>([]);
-  let loadingVersions = $state(false);
-  let internalSelectedVersion = $state("");
-  let selectedVersion = $derived(initialVersion || internalSelectedVersion);
+    let versions = $state<VersionInfo[]>([]);
+    let loadingVersions = $state(false);
+    let internalSelectedVersion = $state('');
+    let selectedVersion = $derived(initialVersion || internalSelectedVersion);
 
-  let comment = $state("");
-  let submitting = $state(false);
-  let error = $state("");
-  let result = $state<PromotionResult | null>(null);
+    let comment = $state('');
+    let submitting = $state(false);
+    let error = $state('');
+    let result = $state<PromotionResult | null>(null);
 
-  let canDeploy = $derived(
-    service.user_permissions?.[selectedEnv]?.can_deploy ?? true,
-  );
-  let permReason = $derived(
-    service.user_permissions?.[selectedEnv]?.reason || "",
-  );
+    let canDeploy = $derived(
+        service.user_permissions?.[selectedEnv]?.can_deploy ?? true
+    );
+    let permReason = $derived(
+        service.user_permissions?.[selectedEnv]?.reason || ''
+    );
 
-  onMount(async () => {
-    if (!initialVersion) {
-      try {
-        loadingVersions = true;
-        const vers = await fetchVersions(service.service);
-        versions = vers;
-        if (!selectedVersion && vers.length > 0) {
-          const next =
-            vers.find((v) => v.version !== currentActiveVersion) || vers[0];
-          selectedVersion = next.version;
+    onMount(() => {
+        if(initialVersion) {
+            return;
         }
-      } catch (err: any) {
-        error = err.message;
-      } finally {
-        loadingVersions = false;
-      }
-    }
-  });
+        loadingVersions = true;
+        fetchVersions(service.service)
+            .then(vers => {
+                versions = vers;
+                if(!selectedVersion && vers.length > 0) {
+                    const next = vers.find(v => v.version !== currentActiveVersion) || vers[0];
+                    internalSelectedVersion = next.version;
+                }
+            })
+            .catch((err: any) => {
+                error = err.message;
+            })
+            .finally(() => {
+                loadingVersions = false;
+            });
+    });
 
-  function formatShort(v?: string): string {
-    if (!v || v === "unknown") return "none";
-    if (v.includes(":")) {
-      const parts = v.split(":");
-      return parts[parts.length - 1];
-    }
-    return v;
-  }
+    function handleDeploy() {
+        if(!selectedVersion || !selectedEnv) {
+            return;
+        }
+        submitting = true;
+        error = '';
+        result = null;
 
-  async function handleDeploy() {
-    if (!selectedVersion || !selectedEnv) return;
-    submitting = true;
-    error = "";
-    result = null;
-
-    try {
-      const res = await promote({
-        service: service.service,
-        environment: selectedEnv,
-        target_version: selectedVersion,
-        mode: defaultStrategy,
-        comment: comment.trim(),
-        user: "DeployStackr",
-      });
-      result = res;
-      if (res.mode === "pull_request" && service.environments?.[selectedEnv]) {
-        service.environments[selectedEnv].pending_pr = {
-          service: service.service,
-          environment: selectedEnv,
-          target_version: selectedVersion,
-          branch: res.branch,
-          pr_number: res.pr_number,
-          pr_url: res.pr_url,
-          user: "DeployStackr",
-          created_at: new Date().toISOString(),
-        };
-      } else if (res.mode === "direct" && service.environments?.[selectedEnv]) {
-        const prevVersion = service.environments[selectedEnv].active_version;
-        service.environments[selectedEnv].active_version = selectedVersion;
-        service.environments[selectedEnv].cluster_status = {
-          status: 'pending',
-          ready_replicas: 0,
-          updated_replicas: 0,
-          desired_replicas: 1,
-          current_version: prevVersion,
-          message: 'Waiting for GitOps rollout to start...',
-        };
-      }
-      if (onSuccess) onSuccess(res);
-    } catch (err: any) {
-      error = err.message;
-    } finally {
-      submitting = false;
+        promote({
+            service: service.service,
+            environment: selectedEnv,
+            target_version: selectedVersion,
+            mode: defaultStrategy,
+            comment: comment.trim(),
+            user: 'DeployStackr',
+        })
+            .then(res => {
+                result = res;
+                if(res.mode === 'pull_request' && service.environments?.[selectedEnv]) {
+                    service.environments[selectedEnv].pending_pr = {
+                        service: service.service,
+                        environment: selectedEnv,
+                        target_version: selectedVersion,
+                        branch: res.branch,
+                        pr_number: res.pr_number,
+                        pr_url: res.pr_url,
+                        user: 'DeployStackr',
+                        created_at: new Date().toISOString(),
+                    };
+                } else if(res.mode === 'direct' && service.environments?.[selectedEnv]) {
+                    const prevVersion = service.environments[selectedEnv].active_version;
+                    service.environments[selectedEnv].active_version = selectedVersion;
+                    service.environments[selectedEnv].cluster_status = {
+                        status: 'pending',
+                        ready_replicas: 0,
+                        updated_replicas: 0,
+                        desired_replicas: 1,
+                        current_version: prevVersion,
+                        message: 'Waiting for GitOps rollout to start...',
+                    };
+                }
+                if(onSuccess) {
+                    onSuccess(res);
+                }
+            })
+            .catch((err: any) => {
+                error = err.message;
+            })
+            .finally(() => {
+                submitting = false;
+            });
     }
-  }
 </script>
 
 <div
@@ -270,13 +269,13 @@
         <div class="transition-banner">
           <div class="version-stage">
             <span class="stage-label">Current ({selectedEnv})</span>
-            <span class="stage-ver">{formatShort(currentActiveVersion)}</span>
+            <span class="stage-ver">{formatShortVersion(currentActiveVersion, 'none')}</span>
           </div>
           <span class="arrow-sep">→</span>
           <div class="version-stage target">
             <span class="stage-label">Promoting to</span>
             <span class="stage-ver"
-              >{formatShort(selectedVersion) || "Select"}</span
+              >{selectedVersion ? formatShortVersion(selectedVersion, 'none') : 'Select'}</span
             >
           </div>
         </div>
@@ -799,6 +798,10 @@
     font-weight: 700;
   }
 
+  :global(html.dark) .meta-sha {
+    background: rgba(30, 41, 59, 0.9);
+  }
+
   .meta-pr-link {
     color: var(--text-main);
     font-weight: 700;
@@ -807,6 +810,10 @@
 
   .meta-pr-link:hover {
     color: #000000;
+  }
+
+  :global(html.dark) .meta-pr-link:hover {
+    color: #ffffff;
   }
 
   .done-btn {
@@ -819,6 +826,20 @@
     font-size: 0.85rem;
     font-weight: 700;
     cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+
+  .done-btn:hover {
+    opacity: 0.9;
+  }
+
+  :global(html.dark) .done-btn {
+    background: #f8fafc;
+    color: #0f172a;
+  }
+
+  :global(html.dark) .done-btn:hover {
+    background: #e2e8f0;
   }
 
   @keyframes spin {

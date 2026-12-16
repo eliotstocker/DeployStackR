@@ -1204,6 +1204,140 @@ func TestGetDeployedTargetPathsAndMismatch(t *testing.T) {
 	}
 }
 
+func TestGetVersionDiffEnvironmentValidationAndEcho(t *testing.T) {
+	tmpDir := t.TempDir()
+	srcRepo := filepath.Join(tmpDir, "src-repo")
+	if err := os.MkdirAll(srcRepo, 0755); err != nil {
+		t.Fatalf("mkdir srcRepo: %v", err)
+	}
+
+	runGitCmd(t, srcRepo, "init", "-b", "main")
+	runGitCmd(t, srcRepo, "config", "user.email", "dev@example.com")
+	runGitCmd(t, srcRepo, "config", "user.name", "Dev")
+
+	if err := os.WriteFile(filepath.Join(srcRepo, "app.go"), []byte("package main\n// v1\n"), 0644); err != nil {
+		t.Fatalf("write v1: %v", err)
+	}
+	runGitCmd(t, srcRepo, "add", ".")
+	runGitCmd(t, srcRepo, "commit", "-m", "feat: initial v1.0.0")
+	runGitCmd(t, srcRepo, "tag", "v1.0.0")
+
+	if err := os.WriteFile(filepath.Join(srcRepo, "app.go"), []byte("package main\n// v1.1\n"), 0644); err != nil {
+		t.Fatalf("write v1.1: %v", err)
+	}
+	runGitCmd(t, srcRepo, "add", ".")
+	runGitCmd(t, srcRepo, "commit", "-m", "feat: new endpoint (#30)")
+	runGitCmd(t, srcRepo, "tag", "v1.1.0")
+
+	cfg := &config.Config{
+		Version:             "1",
+		EnvironmentPriority: []string{"staging", "production"},
+		Services: map[string]*config.ServiceConfig{
+			"billing-service": {
+				DisplayName: "Billing Service",
+				Source: config.SourceConfig{
+					Type:       "git_tags",
+					Repository: srcRepo,
+				},
+				Context: config.ContextConfig{
+					Repo: srcRepo,
+				},
+				Environments: map[string]*config.EnvironmentConfig{
+					"staging":    {Branch: "main"},
+					"production": {Branch: "main"},
+					"qa":         {Branch: "main"},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	memStore.SetEvents("billing-service", "staging", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "staging", Version: "v1.0.0", DeployedAt: time.Now().UTC(), IsActive: true},
+	})
+	memStore.SetEvents("billing-service", "production", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "production", Version: "v1.1.0", DeployedAt: time.Now().UTC(), IsActive: true},
+	})
+	//qa has "unknown" active version to test unknown handling (missing event tested via an unindexed env)
+	memStore.SetEvents("billing-service", "qa", []store.DeploymentEvent{
+		{Service: "billing-service", Environment: "qa", Version: "unknown", DeployedAt: time.Now().UTC(), IsActive: true},
+	})
+	cfg.Services["billing-service"].Environments["dev"] = &config.EnvironmentConfig{Branch: "main"}
+
+	idx, err := indexer.NewIndexer(cfg, memStore, filepath.Join(tmpDir, "clones"))
+	if err != nil {
+		t.Fatalf("NewIndexer: %v", err)
+	}
+
+	srv := NewServer(Deps{
+		Config:  cfg,
+		Store:   memStore,
+		Indexer: idx,
+	})
+
+	// 1. Passing environment + to_version echoes environment and diffs from staging active (v1.0.0)
+	resOK := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+		"service":     "billing-service",
+		"environment": "staging",
+		"to_version":  "v1.1.0",
+	})
+	if resOK.IsError {
+		t.Fatalf("expected success comparing staging to v1.1.0, got error: %s", resOK.Content[0].Text)
+	}
+	var okOut struct {
+		Service     string `json:"service"`
+		Environment string `json:"environment"`
+		Diff        struct {
+			FromVersion string `json:"from_version"`
+			ToVersion   string `json:"to_version"`
+			Commits     []struct {
+				Subject string `json:"subject"`
+			} `json:"commits"`
+		} `json:"diff"`
+	}
+	if err := json.Unmarshal([]byte(resOK.Content[0].Text), &okOut); err != nil {
+		t.Fatalf("unmarshal get_version_diff output: %v", err)
+	}
+	if okOut.Environment != "staging" {
+		t.Errorf("expected environment 'staging' echoed, got %q", okOut.Environment)
+	}
+	if okOut.Diff.FromVersion != "v1.0.0" || okOut.Diff.ToVersion != "v1.1.0" || len(okOut.Diff.Commits) != 1 {
+		t.Fatalf("unexpected diff output: %+v", okOut)
+	}
+
+	// 2. Environment with no indexed events -> clean error
+	resNoEvt := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+		"service":     "billing-service",
+		"environment": "dev",
+		"to_version":  "v1.1.0",
+	})
+	if !resNoEvt.IsError || !strings.Contains(resNoEvt.Content[0].Text, "dev") || !strings.Contains(resNoEvt.Content[0].Text, "billing-service") {
+		t.Fatalf("expected clean error for environment with no active version, got: %+v", resNoEvt)
+	}
+
+	// 3. Environment with active version "unknown" -> clean error
+	resUnknown := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+		"service":     "billing-service",
+		"environment": "qa",
+		"to_version":  "v1.1.0",
+	})
+	if !resUnknown.IsError || !strings.Contains(resUnknown.Content[0].Text, "qa") {
+		t.Fatalf("expected clean error for environment with unknown active version, got: %+v", resUnknown)
+	}
+
+	// 4. Comparing against the same version deployed in environment (without v prefix, with image prefix, and via "latest") -> clean error
+	for _, target := range []string{"1.1.0", "ghcr.io/org/billing:v1.1.0", "latest"} {
+		resSame := callToolHTTP(t, srv, "", "get_version_diff", map[string]interface{}{
+			"service":     "billing-service",
+			"environment": "production",
+			"to_version":  target,
+		})
+		if !resSame.IsError || !strings.Contains(resSame.Content[0].Text, "already the currently deployed version") || !strings.Contains(resSame.Content[0].Text, "production") {
+			t.Fatalf("expected already-deployed error for target %q, got: %+v", target, resSame)
+		}
+	}
+}
+
 func callToolHTTP(t *testing.T, srv *Server, token string, name string, args map[string]interface{}) CallToolResult {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]interface{}{

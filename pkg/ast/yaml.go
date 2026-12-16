@@ -234,16 +234,16 @@ func resolveNodes(current *yaml.Node, segments []PathSegment) ([]*yaml.Node, err
 }
 
 func matchYAMLFilter(node *yaml.Node, expr *FilterExpr) bool {
-	if(node == nil || expr == nil || len(expr.Predicates) < 1) {
+	if node == nil || expr == nil || len(expr.Predicates) < 1 {
 		return false
 	}
 
 	for _, pred := range expr.Predicates {
 		matched := evalYAMLPredicate(node, pred)
-		if(expr.IsOr && matched) {
+		if expr.IsOr && matched {
 			return true
 		}
-		if(!expr.IsOr && !matched) {
+		if !expr.IsOr && !matched {
 			return false
 		}
 	}
@@ -252,13 +252,13 @@ func matchYAMLFilter(node *yaml.Node, expr *FilterExpr) bool {
 
 func evalYAMLPredicate(node *yaml.Node, pred FilterPredicate) bool {
 	val, exists := extractYAMLSubpathValue(node, pred.SubPath)
-	if(pred.Op == OpExists) {
-		if(pred.Negated) {
+	if pred.Op == OpExists {
+		if pred.Negated {
 			return !exists || val == "" || val == "null" || val == "false"
 		}
 		return exists && val != "" && val != "null" && val != "false"
 	}
-	if(!exists) {
+	if !exists {
 		return false
 	}
 
@@ -270,28 +270,28 @@ func evalYAMLPredicate(node *yaml.Node, pred FilterPredicate) bool {
 	case OpLess:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 < num2
 		}
 		return val < pred.Value
 	case OpLessEqual:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 <= num2
 		}
 		return val <= pred.Value
 	case OpGreater:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 > num2
 		}
 		return val > pred.Value
 	case OpGreaterEqual:
 		num1, err1 := strconv.ParseFloat(val, 64)
 		num2, err2 := strconv.ParseFloat(pred.Value, 64)
-		if(err1 == nil && err2 == nil) {
+		if err1 == nil && err2 == nil {
 			return num1 >= num2
 		}
 		return val >= pred.Value
@@ -301,27 +301,27 @@ func evalYAMLPredicate(node *yaml.Node, pred FilterPredicate) bool {
 }
 
 func extractYAMLSubpathValue(node *yaml.Node, subpath []string) (string, bool) {
-	if(node == nil) {
+	if node == nil {
 		return "", false
 	}
 	curr := node
 	for _, p := range subpath {
-		if(curr.Kind != yaml.MappingNode) {
+		if curr.Kind != yaml.MappingNode {
 			return "", false
 		}
 		found := false
 		for i := 0; i < len(curr.Content); i += 2 {
-			if(curr.Content[i].Value == p) {
+			if curr.Content[i].Value == p {
 				curr = curr.Content[i+1]
 				found = true
 				break
 			}
 		}
-		if(!found) {
+		if !found {
 			return "", false
 		}
 	}
-	if(curr.Kind == yaml.ScalarNode) {
+	if curr.Kind == yaml.ScalarNode {
 		return curr.Value, true
 	}
 	return "", true

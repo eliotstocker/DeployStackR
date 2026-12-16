@@ -11,6 +11,9 @@ import type {
     ServiceResponse,
     VersionInfo
 } from '../types';
+import type {ApiClient} from './api';
+
+export const API_BASE = '/api';
 
 const DEMO_PERSONAS: DevPersona[] = [
     {
@@ -808,44 +811,45 @@ function applyGitCommit(
     return sha;
 }
 
-export async function demoFetchAuthMe(): Promise<AuthMeResponse> {
+export async function fetchAuthMe(): Promise<AuthMeResponse> {
     if(!state.user) {
         return {authenticated: false};
     }
     return {authenticated: true, user: state.user};
 }
 
-export async function demoFetchAuthProviders(): Promise<AuthProvidersResponse> {
+export async function fetchAuthProviders(): Promise<AuthProvidersResponse> {
     return {
         providers: ['dev'],
         dev_mode: true,
-        personas: DEMO_PERSONAS
+        personas: DEMO_PERSONAS,
+        version: 'demo'
     };
 }
 
-export async function demoLoginDev(personaId: string): Promise<AuthMeResponse> {
+export async function loginDev(personaId: string): Promise<AuthMeResponse> {
     const user = PERSONA_USERS[personaId] || PERSONA_USERS['platform-lead'];
     state.user = user;
     return {authenticated: true, user};
 }
 
-export async function demoLogoutUser(): Promise<void> {
+export async function logoutUser(): Promise<void> {
     state.user = null;
 }
 
-export async function demoFetchServices(): Promise<ServiceResponse[]> {
+export async function fetchServices(): Promise<ServiceResponse[]> {
     return state.services.map(cloneService);
 }
 
-export async function demoFetchVersions(service: string): Promise<VersionInfo[]> {
+export async function fetchVersions(service: string, _refresh = false): Promise<VersionInfo[]> {
     return JSON.parse(JSON.stringify(state.versions[service] || []));
 }
 
-export async function demoFetchHistory(service: string): Promise<Record<string, DeploymentEvent[]>> {
+export async function fetchHistory(service: string): Promise<Record<string, DeploymentEvent[]>> {
     return JSON.parse(JSON.stringify(state.history[service] || {}));
 }
 
-export async function demoFetchDiff(
+export async function fetchDiff(
     service: string,
     fromVersion?: string,
     toVersion?: string
@@ -899,7 +903,7 @@ export async function demoFetchDiff(
     };
 }
 
-export async function demoPromote(payload: PromotionRequest): Promise<PromotionResult> {
+export async function promote(payload: PromotionRequest): Promise<PromotionResult> {
     const svc = state.services.find(s => s.service === payload.service);
     if(!svc) {
         throw new Error(`Service "${payload.service}" not found`);
@@ -969,11 +973,11 @@ export async function demoPromote(payload: PromotionRequest): Promise<PromotionR
     };
 }
 
-export async function demoTriggerSync(): Promise<{status: string; message: string}> {
+export async function triggerSync(): Promise<{status: string; message: string}> {
     return {status: 'ok', message: 'Demo GitOps state refreshed'};
 }
 
-export async function demoFetchServiceStatus(
+export async function fetchServiceStatus(
     service: string,
     env?: string
 ): Promise<Record<string, ClusterStatus>> {
@@ -989,6 +993,23 @@ export async function demoFetchServiceStatus(
     return out;
 }
 
-export async function demoFetchReleasePRs(service: string): Promise<Record<string, number[]>> {
+export async function fetchReleasePRs(service: string): Promise<Record<string, number[]>> {
     return JSON.parse(JSON.stringify(state.prs[service] || {}));
 }
+
+type AssertExtends<T extends U, U> = T;
+type _DemoApiCheck = AssertExtends<{
+    API_BASE: typeof API_BASE;
+    fetchAuthMe: typeof fetchAuthMe;
+    fetchAuthProviders: typeof fetchAuthProviders;
+    loginDev: typeof loginDev;
+    logoutUser: typeof logoutUser;
+    fetchServices: typeof fetchServices;
+    fetchVersions: typeof fetchVersions;
+    fetchHistory: typeof fetchHistory;
+    fetchDiff: typeof fetchDiff;
+    promote: typeof promote;
+    triggerSync: typeof triggerSync;
+    fetchServiceStatus: typeof fetchServiceStatus;
+    fetchReleasePRs: typeof fetchReleasePRs;
+}, ApiClient>;

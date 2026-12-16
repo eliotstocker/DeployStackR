@@ -9,9 +9,11 @@
         loginDev,
         promote
     } from '../lib/api';
-    import {sortEnvironments, formatShortVersion} from '../lib/envPriority';
+    import {sortEnvironments, formatShortVersion, areVersionsEqual} from '../lib/envPriority';
     import type {AuthProvidersResponse, AuthUser, PromotionResult, ServiceResponse, VersionInfo} from '../types';
     import ServiceIcon from './ServiceIcon.svelte';
+
+    const BASE_URL = import.meta.env.BASE_URL || '/';
 
     type Props = {
         serviceSlug?: string;
@@ -53,38 +55,6 @@
         }
         return systemDark;
     });
-
-    function cleanTag(v?: string): string {
-        if(!v || v === 'unknown') {
-            return '';
-        }
-        let tag = v.trim();
-        if(tag.includes(':')) {
-            tag = tag.split(':').pop() || tag;
-        }
-        if(tag.includes('@')) {
-            tag = tag.split('@')[0];
-        }
-        return tag.replace(/^v/, '');
-    }
-
-    function areVersionsEqual(v1?: string, v2?: string): boolean {
-        if(!v1 || !v2) {
-            return false;
-        }
-        if(v1 === v2) {
-            return true;
-        }
-        const c1 = cleanTag(v1);
-        const c2 = cleanTag(v2);
-        if(c1 && c1 === c2) {
-            return true;
-        }
-        if(v1.endsWith(':' + v2) || v2.endsWith(':' + v1)) {
-            return true;
-        }
-        return false;
-    }
 
     let availableEnvs = $derived(
         service ? sortEnvironments(service.environments || {}, service.environment_priority).map(([name]) => name) : []
@@ -165,7 +135,7 @@
 
     let serviceUrl = $derived(
         typeof window !== 'undefined' && service
-            ? `${window.location.origin}/${encodeURIComponent(service.service)}`
+            ? `${window.location.origin}${BASE_URL}?service=${encodeURIComponent(service.service)}`
             : '#'
     );
 
@@ -245,7 +215,7 @@
         };
 
         const openOAuthPopup = (provider: string) => {
-            const returnTo = '/embed?auth_popup=1';
+            const returnTo = `${BASE_URL}embed?auth_popup=1`;
             const url = `${API_BASE}/auth/login/${encodeURIComponent(provider)}?return_to=${encodeURIComponent(returnTo)}`;
             const popup = window.open(url, 'deploystackr_embed_login', 'width=520,height=680');
             if(!popup) {

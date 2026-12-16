@@ -1,153 +1,127 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import type { ServiceResponse, VersionInfo } from '../types';
+    import {onMount} from 'svelte';
+    import type {ServiceResponse, VersionInfo} from '../types';
+    import {getServiceRepo, getPrUrl, formatDate, copyToClipboard} from '../lib/format';
 
-  interface Props {
-    versionInfo: VersionInfo;
-    service: ServiceResponse;
-    prs?: number[];
-    onClose: () => void;
-    onDeploy?: (service: ServiceResponse, envName?: string, targetVersion?: string) => void;
-  }
+    type Props = {
+        versionInfo: VersionInfo;
+        service: ServiceResponse;
+        prs?: number[];
+        onClose: () => void;
+        onDeploy?: (service: ServiceResponse, envName?: string, targetVersion?: string) => void;
+    };
 
-  let { versionInfo, service, prs = [], onClose, onDeploy }: Props = $props();
+    type ParsedBlock = {
+        type: 'header' | 'list' | 'paragraph';
+        level?: number;
+        text?: string;
+        items?: string[];
+    };
 
-  let copied = $state(false);
+    let {versionInfo, service, prs = [], onClose, onDeploy}: Props = $props();
 
-  function getServiceRepo(svc: ServiceResponse): string {
-    if(svc.context?.repo) return svc.context.repo;
-    if(svc.source?.repository && (svc.source.type === 'github_releases' || svc.source.repository.includes('/'))) {
-      return svc.source.repository;
-    }
-    return '';
-  }
+    let copied = $state(false);
 
-  function getPrUrl(repo: string, prNumber: number | string): string {
-    if(!repo || !prNumber) return '';
-    let r = repo.trim();
-    if(r.startsWith('git@github.com:')) {
-      r = r.replace('git@github.com:', '').replace(/\.git$/, '');
-    } else if(r.startsWith('https://github.com/')) {
-      r = r.replace('https://github.com/', '').replace(/\.git$/, '');
-    }
-    if(r.includes('gitlab')) {
-      return `https://gitlab.com/${r}/-/merge_requests/${prNumber}`;
-    }
-    return `https://github.com/${r}/pull/${prNumber}`;
-  }
-
-  function escapeHtml(str: string): string {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
-  function linkifyText(str: string, repo: string): string {
-    if(!str) return '';
-    const escaped = escapeHtml(str);
-    const withUrls = escaped.replace(
-      /https?:\/\/(?:github\.com\/[^/\s]+\/[^/\s]+\/pull\/|gitlab\.com\/[^/\s]+\/[^/\s]+\/-\/merge_requests\/)(\d+)/gi,
-      (match, prNum) => `<a href="${match}" target="_blank" rel="noopener noreferrer" class="changelog-inline-pr">#${prNum}</a>`
-    );
-    if(!repo) return withUrls;
-    const basePrUrl = getPrUrl(repo, '__PR__');
-    return withUrls.replace(
-      /(^|[\s(])#(\d+)(?=[\s).,:]|$)/g,
-      (match, prefix, prNum) => `${prefix}<a href="${basePrUrl.replace('__PR__', prNum)}" target="_blank" rel="noopener noreferrer" class="changelog-inline-pr">#${prNum}</a>`
-    );
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      onClose();
-    }
-  }
-
-  onMount(() => {
-    window.addEventListener('keydown', handleKeydown);
-    return () => window.removeEventListener('keydown', handleKeydown);
-  });
-
-  function formatDate(isoStr?: string): string {
-    if (!isoStr) return '';
-    try {
-      const d = new Date(isoStr);
-      return d.toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric'
-      });
-    } catch {
-      return '';
-    }
-  }
-
-  async function handleCopy() {
-    if (!versionInfo.changelog) return;
-    try {
-      await navigator.clipboard.writeText(versionInfo.changelog);
-      copied = true;
-      setTimeout(() => (copied = false), 2000);
-    } catch {
-      // Ignore clipboard write failures silently
-    }
-  }
-
-  interface ParsedBlock {
-    type: 'header' | 'list' | 'paragraph';
-    level?: number;
-    text?: string;
-    items?: string[];
-  }
-
-  function parseMarkdown(md?: string): ParsedBlock[] {
-    if (!md) return [];
-    const lines = md.split('\n');
-    const blocks: ParsedBlock[] = [];
-    let currentList: string[] = [];
-
-    function flushList() {
-      if (currentList.length > 0) {
-        blocks.push({ type: 'list', items: [...currentList] });
-        currentList = [];
-      }
+    function escapeHtml(str: string): string {
+        return str
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
     }
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) {
-        flushList();
-        continue;
-      }
-
-      if (line.startsWith('#')) {
-        flushList();
-        const match = line.match(/^(#+)\s+(.+)$/);
-        if (match) {
-          blocks.push({
-            type: 'header',
-            level: match[1].length,
-            text: match[2]
-          });
-        } else {
-          blocks.push({ type: 'paragraph', text: line });
+    function linkifyText(str: string, repo: string): string {
+        if(!str) {
+            return '';
         }
-      } else if (line.startsWith('- ') || line.startsWith('* ')) {
-        currentList.push(line.replace(/^[-*]\s+/, ''));
-      } else {
-        flushList();
-        blocks.push({ type: 'paragraph', text: line });
-      }
+        const escaped = escapeHtml(str);
+        const withUrls = escaped.replace(
+            /https?:\/\/(?:github\.com\/[^/\s]+\/[^/\s]+\/pull\/|gitlab\.com\/[^/\s]+\/[^/\s]+\/-\/merge_requests\/)(\d+)/gi,
+            (match, prNum) => `<a href="${match}" target="_blank" rel="noopener noreferrer" class="changelog-inline-pr">#${prNum}</a>`
+        );
+        if(!repo) {
+            return withUrls;
+        }
+        const basePrUrl = getPrUrl(repo, '__PR__');
+        return withUrls.replace(
+            /(^|[\s(])#(\d+)(?=[\s).,:]|$)/g,
+            (_match, prefix, prNum) => `${prefix}<a href="${basePrUrl.replace('__PR__', prNum)}" target="_blank" rel="noopener noreferrer" class="changelog-inline-pr">#${prNum}</a>`
+        );
     }
 
-    flushList();
-    return blocks;
-  }
+    function handleKeydown(e: KeyboardEvent) {
+        if(e.key === 'Escape') {
+            onClose();
+        }
+    }
 
-  let parsedBlocks = $derived(parseMarkdown(versionInfo.changelog));
+    onMount(() => {
+        window.addEventListener('keydown', handleKeydown);
+        return () => window.removeEventListener('keydown', handleKeydown);
+    });
+
+    function handleCopy() {
+        if(!versionInfo.changelog) {
+            return;
+        }
+        copyToClipboard(versionInfo.changelog).then(ok => {
+            if(ok) {
+                copied = true;
+                setTimeout(() => {
+                    copied = false;
+                }, 2000);
+            }
+        });
+    }
+
+    function parseMarkdown(md?: string): ParsedBlock[] {
+        if(!md) {
+            return [];
+        }
+        const lines = md.split('\n');
+        const blocks: ParsedBlock[] = [];
+        let currentList: string[] = [];
+
+        function flushList() {
+            if(currentList.length > 0) {
+                blocks.push({type: 'list', items: [...currentList]});
+                currentList = [];
+            }
+        }
+
+        for(let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if(!line) {
+                flushList();
+                continue;
+            }
+
+            if(line.startsWith('#')) {
+                flushList();
+                const match = line.match(/^(#+)\s+(.+)$/);
+                if(match) {
+                    blocks.push({
+                        type: 'header',
+                        level: match[1].length,
+                        text: match[2],
+                    });
+                } else {
+                    blocks.push({type: 'paragraph', text: line});
+                }
+            } else if(line.startsWith('- ') || line.startsWith('* ')) {
+                currentList.push(line.replace(/^[-*]\s+/, ''));
+            } else {
+                flushList();
+                blocks.push({type: 'paragraph', text: line});
+            }
+        }
+
+        flushList();
+        return blocks;
+    }
+
+    let parsedBlocks = $derived(parseMarkdown(versionInfo.changelog));
 </script>
 
 <div
@@ -178,7 +152,7 @@
           <span class="service-name">{service.display_name || service.service}</span>
           {#if versionInfo.released_at}
             <span class="dot">•</span>
-            <span class="released-date">Published {formatDate(versionInfo.released_at)}</span>
+            <span class="released-date">Published {formatDate(versionInfo.released_at, {month: 'short', day: 'numeric', year: 'numeric'})}</span>
           {/if}
         </div>
       </div>

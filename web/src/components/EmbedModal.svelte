@@ -1,4 +1,6 @@
 <script lang="ts">
+    import {copyToClipboard} from '../lib/format';
+
     type Props = {
         serviceName: string;
         envName?: string;
@@ -7,14 +9,13 @@
 
     let {serviceName, envName = '', onClose}: Props = $props();
 
-    const IS_DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
     const BASE_URL = import.meta.env.BASE_URL || '/';
 
     let embedMode = $state<'iframe' | 'badge'>('iframe');
     let theme = $state<'auto' | 'light' | 'dark'>('auto');
     let copiedKey = $state<string | null>(null);
 
-    let querySuffix = $derived.by(() => {
+    let sharedParams = $derived.by(() => {
         const params = new URLSearchParams();
         if(envName) {
             params.set('env', envName);
@@ -22,30 +23,33 @@
         if(theme !== 'auto') {
             params.set('theme', theme);
         }
-        const query = params.toString();
-        return query ? `?${query}` : '';
+        return params;
     });
 
     let embedUrl = $derived.by(() => {
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
         const slug = encodeURIComponent(serviceName);
-        return IS_DEMO
-            ? `${origin}${BASE_URL}#embed/${slug}${querySuffix}`
-            : `${origin}${BASE_URL}embed/${slug}${querySuffix}`;
+        const query = sharedParams.toString();
+        return `${origin}${BASE_URL}embed/${slug}${query ? `?${query}` : ''}`;
+    });
+
+    let previewUrl = $derived.by(() => {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const params = new URLSearchParams({embed: serviceName});
+        sharedParams.forEach((v, k) => params.set(k, v));
+        return `${origin}${BASE_URL}?${params.toString()}`;
     });
 
     let serviceUrl = $derived.by(() => {
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
-        const slug = encodeURIComponent(serviceName);
-        return IS_DEMO
-            ? `${origin}${BASE_URL}#${slug}`
-            : `${origin}${BASE_URL}${slug}`;
+        return `${origin}${BASE_URL}?service=${encodeURIComponent(serviceName)}`;
     });
 
     let badgeUrl = $derived.by(() => {
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
         const slug = encodeURIComponent(serviceName);
-        return `${origin}${BASE_URL}badge/${slug}.svg${querySuffix}`;
+        const query = sharedParams.toString();
+        return `${origin}${BASE_URL}badge/${slug}.svg${query ? `?${query}` : ''}`;
     });
 
     let iframeSnippet = $derived(
@@ -61,7 +65,10 @@
     );
 
     function copyText(key: string, value: string) {
-        navigator.clipboard.writeText(value).then(() => {
+        copyToClipboard(value).then(ok => {
+            if(!ok) {
+                return;
+            }
             copiedKey = key;
             window.setTimeout(() => {
                 if(copiedKey === key) {
@@ -131,7 +138,7 @@
                 <div class="preview-box">
                     <span class="field-label">Preview</span>
                     <iframe
-                        src={embedUrl}
+                        src={previewUrl}
                         title="Embed widget preview"
                         width="100%"
                         height="84"

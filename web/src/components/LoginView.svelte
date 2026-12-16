@@ -1,122 +1,115 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { fetchAuthProviders, loginDev, API_BASE } from "../lib/api";
-  import type { AuthProvidersResponse } from "../types";
+    import {onMount} from 'svelte';
+    import {fetchAuthProviders, loginDev, API_BASE} from '../lib/api';
+    import type {AuthProvidersResponse} from '../types';
 
-  interface Props {
-    authError?: string;
-    onLoginSuccess?: () => void;
-  }
-
-  let { authError = "", onLoginSuccess }: Props = $props();
-
-  let loadingProviders = $state(true);
-  let providersInfo = $state<AuthProvidersResponse>({
-    providers: [],
-    dev_mode: false,
-    personas: [],
-  });
-  let errorMessage = $state("");
-  let devMenuOpen = $state(false);
-
-  let connectedProvider = $derived(
-    providersInfo.connected_provider || providersInfo.providers[0] || "dev",
-  );
-
-  onMount(async () => {
-    if (authError) {
-      errorMessage = authError;
-    }
-    // Check URL search params for auth error
-    if (typeof window !== "undefined") {
-      const urlParams = new URLSearchParams(window.location.search);
-      const err = urlParams.get("auth_error");
-      if (err) {
-        errorMessage = decodeURIComponent(err);
-        const newUrl = window.location.pathname;
-        window.history.replaceState(null, "", newUrl);
-      }
-    }
-
-    try {
-      const res = await fetchAuthProviders();
-      providersInfo = res;
-    } catch (err: any) {
-      console.warn("Failed to load auth providers", err);
-      // Fallback
-      providersInfo = {
-        providers: ["dev"],
-        connected_provider: "dev",
-        dev_mode: true,
-        personas: [
-          {
-            id: "dev_admin",
-            name: "Alex Rivera",
-            role: "Platform Admin",
-            description: "Full access",
-          },
-          {
-            id: "dev_billing",
-            name: "Sarah Chen",
-            role: "Billing Lead",
-            description: "Billing access",
-          },
-          {
-            id: "dev_guest",
-            name: "Guest Developer",
-            role: "Viewer",
-            description: "Read-only viewer",
-          },
-        ],
-      };
-    } finally {
-      loadingProviders = false;
-    }
-  });
-
-  async function loginWithProvider(providerName: string, personaId?: string) {
-    const currentPath = typeof window !== "undefined" ? (window.location.pathname + window.location.search) : "/";
-    const returnTo = currentPath !== "/" ? currentPath : (typeof localStorage !== "undefined" ? localStorage.getItem("deploystackr_return_to") || "" : "");
-    if (returnTo && typeof localStorage !== "undefined") {
-      localStorage.setItem("deploystackr_return_to", returnTo);
-    }
-
-    if (providerName === "dev") {
-      const targetPersona =
-        personaId || providersInfo.personas?.[0]?.id || "dev_admin";
-      try {
-        await loginDev(targetPersona);
-        if (returnTo && typeof window !== "undefined" && window.location.pathname === "/") {
-          window.history.replaceState(null, "", returnTo);
-        }
-        if (onLoginSuccess) {
-          onLoginSuccess();
-        } else {
-          window.location.reload();
-        }
-      } catch (e: any) {
-        errorMessage = e.message || "Login failed";
-      }
-      return;
-    }
-    const returnQuery = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : "";
-    const url = `${API_BASE}/auth/login/${encodeURIComponent(providerName)}${returnQuery}`;
-    window.location.href = url;
-  }
-
-  function clickOutside(node: HTMLElement, onOut: () => void) {
-    function handleClick(e: MouseEvent) {
-      if (!node.contains(e.target as Node)) {
-        onOut();
-      }
-    }
-    document.addEventListener("click", handleClick, true);
-    return {
-      destroy() {
-        document.removeEventListener("click", handleClick, true);
-      },
+    type Props = {
+        authError?: string;
+        onLoginSuccess?: () => void;
     };
-  }
+
+    let {authError = '', onLoginSuccess}: Props = $props();
+
+    let loadingProviders = $state(true);
+    let providersInfo = $state<AuthProvidersResponse>({
+        providers: [],
+        dev_mode: false,
+        personas: [],
+    });
+    let errorMessage = $state('');
+    let devMenuOpen = $state(false);
+
+    let connectedProvider = $derived(
+        providersInfo.connected_provider || providersInfo.providers[0] || 'dev'
+    );
+
+    let versionLabel = $derived.by(() => {
+        const v = providersInfo.version?.trim();
+        if(!v) {
+            return '';
+        }
+        return /^\d/.test(v) ? `v${v}` : v;
+    });
+
+    onMount(() => {
+        if(authError) {
+            errorMessage = authError;
+        }
+        if(typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search);
+            const err = urlParams.get('auth_error');
+            if(err) {
+                errorMessage = decodeURIComponent(err);
+                window.history.replaceState(null, '', window.location.pathname);
+            }
+        }
+
+        fetchAuthProviders()
+            .then(res => {
+                providersInfo = res;
+            })
+            .catch(err => {
+                console.warn('Failed to load auth providers', err);
+                providersInfo = {
+                    providers: ['dev'],
+                    connected_provider: 'dev',
+                    dev_mode: true,
+                    personas: [
+                        {id: 'dev_admin', name: 'Alex Rivera', role: 'Platform Admin', description: 'Full access'},
+                        {id: 'dev_billing', name: 'Sarah Chen', role: 'Billing Lead', description: 'Billing access'},
+                        {id: 'dev_guest', name: 'Guest Developer', role: 'Viewer', description: 'Read-only viewer'},
+                    ],
+                };
+            })
+            .finally(() => {
+                loadingProviders = false;
+            });
+    });
+
+    function loginWithProvider(providerName: string, personaId?: string) {
+        const currentPath = typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : '/';
+        const returnTo = currentPath !== '/'
+            ? currentPath
+            : (typeof localStorage !== 'undefined' ? localStorage.getItem('deploystackr_return_to') || '' : '');
+        if(returnTo && typeof localStorage !== 'undefined') {
+            localStorage.setItem('deploystackr_return_to', returnTo);
+        }
+
+        if(providerName === 'dev') {
+            const targetPersona = personaId || providersInfo.personas?.[0]?.id || 'dev_admin';
+            loginDev(targetPersona)
+                .then(() => {
+                    if(returnTo && typeof window !== 'undefined' && window.location.pathname === '/') {
+                        window.history.replaceState(null, '', returnTo);
+                    }
+                    if(onLoginSuccess) {
+                        onLoginSuccess();
+                    } else {
+                        window.location.reload();
+                    }
+                })
+                .catch((e: any) => {
+                    errorMessage = e.message || 'Login failed';
+                });
+            return;
+        }
+        const returnQuery = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : '';
+        window.location.href = `${API_BASE}/auth/login/${encodeURIComponent(providerName)}${returnQuery}`;
+    }
+
+    function clickOutside(node: HTMLElement, onOut: () => void) {
+        function handleClick(e: MouseEvent) {
+            if(!node.contains(e.target as Node)) {
+                onOut();
+            }
+        }
+        document.addEventListener('click', handleClick, true);
+        return {
+            destroy() {
+                document.removeEventListener('click', handleClick, true);
+            },
+        };
+    }
 </script>
 
 <div class="login-container">
@@ -290,72 +283,77 @@
     </div>
   </div>
 
-  {#if providersInfo.dev_mode && providersInfo.personas && providersInfo.personas.length > 0}
-    <div class="dev-dock" use:clickOutside={() => (devMenuOpen = false)}>
-      {#if devMenuOpen}
-        <div class="dev-popover" role="dialog" aria-label="Test Users">
-          <div class="dev-popover-header">
-            <span class="dev-popover-title">Test Users</span>
+  <div class="login-corner">
+    {#if providersInfo.dev_mode && providersInfo.personas && providersInfo.personas.length > 0}
+      <div class="dev-dock" use:clickOutside={() => (devMenuOpen = false)}>
+        {#if devMenuOpen}
+          <div class="dev-popover" role="dialog" aria-label="Test Users">
+            <div class="dev-popover-header">
+              <span class="dev-popover-title">Test Users</span>
+            </div>
+            <div class="dev-popover-list">
+              {#each providersInfo.personas as persona}
+                <button
+                  type="button"
+                  class="dev-persona-btn"
+                  onclick={() => loginWithProvider("dev", persona.id)}
+                >
+                  <div class="dev-persona-head">
+                    <span class="persona-name">{persona.name}</span>
+                    <span class="persona-role">{persona.role}</span>
+                  </div>
+                  <p class="persona-desc">{persona.description}</p>
+                </button>
+              {/each}
+            </div>
           </div>
-          <div class="dev-popover-list">
-            {#each providersInfo.personas as persona}
-              <button
-                type="button"
-                class="dev-persona-btn"
-                onclick={() => loginWithProvider("dev", persona.id)}
-              >
-                <div class="dev-persona-head">
-                  <span class="persona-name">{persona.name}</span>
-                  <span class="persona-role">{persona.role}</span>
-                </div>
-                <p class="persona-desc">{persona.description}</p>
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
+        {/if}
 
-      <button
-        type="button"
-        class="dev-dock-trigger"
-        class:active={devMenuOpen}
-        onclick={() => (devMenuOpen = !devMenuOpen)}
-        aria-expanded={devMenuOpen}
-        aria-haspopup="dialog"
-      >
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+        <button
+          type="button"
+          class="dev-dock-trigger"
+          class:active={devMenuOpen}
+          onclick={() => (devMenuOpen = !devMenuOpen)}
+          aria-expanded={devMenuOpen}
+          aria-haspopup="dialog"
         >
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-        <span>Test Users</span>
-        <svg
-          class="chevron-icon"
-          class:open={devMenuOpen}
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <polyline points="18 15 12 9 6 15"></polyline>
-        </svg>
-      </button>
-    </div>
-  {/if}
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <span>Test Users</span>
+          <svg
+            class="chevron-icon"
+            class:open={devMenuOpen}
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="18 15 12 9 6 15"></polyline>
+          </svg>
+        </button>
+      </div>
+    {/if}
+    {#if versionLabel}
+      <span class="login-version">{versionLabel}</span>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -494,12 +492,31 @@
     filter: brightness(1.08);
   }
 
-  /* Dev Mode Popup Dock */
-  .dev-dock {
+  .login-corner {
     position: fixed;
     right: 1.5rem;
     bottom: 1.5rem;
     z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .login-version {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-muted, #64748b);
+    opacity: 0.75;
+    user-select: none;
+  }
+
+  :global(html.dark) .login-version {
+    color: var(--text-muted, #94a3b8);
+  }
+
+  .dev-dock {
+    position: relative;
   }
 
   .dev-dock-trigger {

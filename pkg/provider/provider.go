@@ -126,10 +126,13 @@ func (p *GitHubReleasesProvider) GetVersions(ctx context.Context) ([]VersionInfo
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
+	if err != nil {
 		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+	}
 
 	var releases []ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {

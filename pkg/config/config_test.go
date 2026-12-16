@@ -307,3 +307,65 @@ func TestTargetConfigGetPathsAndPrimaryPath(t *testing.T) {
 		t.Errorf("empty PrimaryPath = %q", got)
 	}
 }
+
+func TestOrderedEnvironments(t *testing.T) {
+	allEnvs := map[string]*EnvironmentConfig{
+		"other":      {},
+		"sandbox":    {},
+		"preview":    {},
+		"local":      {},
+		"dev":        {},
+		"test":       {},
+		"qa":         {},
+		"staging":    {},
+		"uat":        {},
+		"preprod":    {},
+		"canary":     {},
+		"production": {},
+	}
+	svc := &ServiceConfig{Environments: allEnvs}
+
+	got := OrderedEnvironments(svc, nil)
+	want := []string{
+		"production",
+		"canary",
+		"preprod",
+		"uat",
+		"qa",
+		"staging",
+		"test",
+		"dev",
+		"local",
+		"preview",
+		"sandbox",
+		"other",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d: %v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("index %d: got %q, want %q (full=%v)", i, got[i], want[i], got)
+		}
+	}
+
+	svcWithOverride := &ServiceConfig{
+		EnvironmentPriority: []string{"qa", "production"},
+		Environments: map[string]*EnvironmentConfig{
+			"qa":         {},
+			"production": {},
+			"staging":    {},
+			"preprod":    {},
+		},
+	}
+	gotOverride := OrderedEnvironments(svcWithOverride, []string{"staging"})
+	wantOverride := []string{"qa", "production", "preprod", "staging"}
+	if len(gotOverride) != len(wantOverride) {
+		t.Fatalf("override len = %d, want %d: %v", len(gotOverride), len(wantOverride), gotOverride)
+	}
+	for i := range wantOverride {
+		if gotOverride[i] != wantOverride[i] {
+			t.Errorf("override index %d: got %q, want %q (full=%v)", i, gotOverride[i], wantOverride[i], gotOverride)
+		}
+	}
+}

@@ -3,8 +3,10 @@ package git
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,20 +127,19 @@ func SetupGitAuth(scratchDir string) {
 	}
 
 	// HTTPS / PAT authentication
+	if tok := config.GetGitHubToken(); tok != "" && os.Getenv("GITHUB_TOKEN") == "" {
+		_ = os.Setenv("GITHUB_TOKEN", tok)
+	}
 	if os.Getenv("GIT_ASKPASS") == "" {
 		hasToken := config.GetGitHubToken() != "" || os.Getenv("GIT_TOKEN") != "" || os.Getenv("GIT_PASSWORD") != ""
 		if hasToken {
-			if _, err := os.Stat("/usr/local/bin/git-askpass.sh"); err == nil {
-				_ = os.Setenv("GIT_ASKPASS", "/usr/local/bin/git-askpass.sh")
-				log.Printf("[git] HTTPS authentication configured using /usr/local/bin/git-askpass.sh")
-			} else {
-				askpassDir := scratchDir
-				if askpassDir == "" {
-					askpassDir = os.TempDir()
-				}
-				_ = os.MkdirAll(askpassDir, 0755)
-				askpassScript := filepath.Join(askpassDir, "git-askpass.sh")
-				scriptContent := `#!/bin/sh
+			askpassDir := scratchDir
+			if askpassDir == "" {
+				askpassDir = os.TempDir()
+			}
+			_ = os.MkdirAll(askpassDir, 0755)
+			askpassScript := filepath.Join(askpassDir, "git-askpass.sh")
+			scriptContent := `#!/bin/sh
 case "$1" in
     *Username*|*username*)
         echo "${GIT_USERNAME:-x-access-token}"
@@ -148,10 +149,9 @@ case "$1" in
         ;;
 esac
 `
-				if err := os.WriteFile(askpassScript, []byte(scriptContent), 0700); err == nil {
-					_ = os.Setenv("GIT_ASKPASS", askpassScript)
-					log.Printf("[git] HTTPS authentication configured using %s", askpassScript)
-				}
+			if err := os.WriteFile(askpassScript, []byte(scriptContent), 0700); err == nil {
+				_ = os.Setenv("GIT_ASKPASS", askpassScript)
+				log.Printf("[git] HTTPS authentication configured using %s", askpassScript)
 			}
 
 			if os.Getenv("GIT_USERNAME") == "" {
@@ -620,4 +620,52 @@ func IsReleaseCommit(subject string) bool {
 		strings.HasPrefix(s, "version bump") ||
 		strings.HasPrefix(s, "release v") ||
 		strings.HasPrefix(s, "bump to v")
+}
+
+// CleanRepoSlug normalizes a GitHub repository URL or path into "owner/repo".
+func CleanRepoSlug(repoURL string) string {
+	s := strings.TrimSpace(repoURL)
+	s = strings.TrimPrefix(s, "git@github.com:")
+	s = strings.TrimPrefix(s, "https://github.com/")
+	s = strings.TrimPrefix(s, "http://github.com/")
+	s = strings.TrimSuffix(s, ".git")
+	return strings.TrimSpace(s)
+}
+
+// IsPRClosed checks the GitHub Pull Request API to determine whether a PR has been closed or merged.
+func IsPRClosed(ctx context.Context, repoURL string, prNumber int) bool {
+	token := config.GetGitHubToken()
+	if token == "" || prNumber <= 0 || repoURL == "" || !strings.Contains(repoURL, "github.com") {
+		return false
+	}
+
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/pulls/%d", CleanRepoSlug(repoURL), prNumber)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github.v3+json")
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return true
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+
+	var ghPR struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ghPR); err == nil {
+		return ghPR.State == "closed"
+	}
+	return false
 }
