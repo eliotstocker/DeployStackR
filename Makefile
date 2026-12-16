@@ -67,7 +67,14 @@ release-publish:
 		-t "$(IMAGE_NAME):$$ver" \
 		-t "$(IMAGE_NAME):$$major_minor" \
 		.; \
-	helm push "$(DIST_DIR)/charts/deploystackr-$${ver}.tgz" "oci://ghcr.io/$$owner/charts"
+	for attempt in 1 2 3; do \
+		if helm push "$(DIST_DIR)/charts/deploystackr-$${ver}.tgz" "oci://ghcr.io/$$owner/charts"; then \
+			break; \
+		fi; \
+		if [ "$$attempt" -eq 3 ]; then exit 1; fi; \
+		echo "helm push attempt $$attempt failed, retrying in 5s..."; \
+		sleep 5; \
+	done
 
 website:
 	@[ -d node_modules ] || npm ci
