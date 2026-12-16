@@ -13,6 +13,8 @@
     import type {AuthProvidersResponse, AuthUser, PromotionResult, ServiceResponse, VersionInfo} from '../types';
     import ServiceIcon from './ServiceIcon.svelte';
 
+    const BASE_URL = import.meta.env.BASE_URL || '/';
+
     type Props = {
         serviceSlug?: string;
         envParam?: string;
@@ -133,7 +135,7 @@
 
     let serviceUrl = $derived(
         typeof window !== 'undefined' && service
-            ? `${window.location.origin}/${encodeURIComponent(service.service)}`
+            ? `${window.location.origin}${BASE_URL}?service=${encodeURIComponent(service.service)}`
             : '#'
     );
 
@@ -213,7 +215,7 @@
         };
 
         const openOAuthPopup = (provider: string) => {
-            const returnTo = '/embed?auth_popup=1';
+            const returnTo = `${BASE_URL}embed?auth_popup=1`;
             const url = `${API_BASE}/auth/login/${encodeURIComponent(provider)}?return_to=${encodeURIComponent(returnTo)}`;
             const popup = window.open(url, 'deploystackr_embed_login', 'width=520,height=680');
             if(!popup) {

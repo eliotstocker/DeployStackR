@@ -9,24 +9,24 @@ import type {
     AuthProvidersResponse,
     ClusterStatus
 } from '../types';
-import {
-    demoFetchAuthMe,
-    demoFetchAuthProviders,
-    demoLoginDev,
-    demoLogoutUser,
-    demoFetchServices,
-    demoFetchVersions,
-    demoFetchHistory,
-    demoFetchDiff,
-    demoPromote,
-    demoTriggerSync,
-    demoFetchServiceStatus,
-    demoFetchReleasePRs
-} from './demoBackend';
 
-const IS_DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
+export type ApiClient = {
+    API_BASE: string;
+    fetchAuthMe: () => Promise<AuthMeResponse>;
+    fetchAuthProviders: () => Promise<AuthProvidersResponse>;
+    loginDev: (personaId: string) => Promise<AuthMeResponse>;
+    logoutUser: () => Promise<void>;
+    fetchServices: () => Promise<ServiceResponse[]>;
+    fetchVersions: (service: string) => Promise<VersionInfo[]>;
+    fetchHistory: (service: string) => Promise<Record<string, DeploymentEvent[]>>;
+    fetchDiff: (service: string, fromVersion?: string, toVersion?: string) => Promise<ChangelogDiff>;
+    promote: (payload: PromotionRequest) => Promise<PromotionResult>;
+    triggerSync: () => Promise<{status: string; message: string}>;
+    fetchServiceStatus: (service: string, env?: string) => Promise<Record<string, ClusterStatus>>;
+    fetchReleasePRs: (service: string) => Promise<Record<string, number[]>>;
+};
 
-export const API_BASE =
+export const API_BASE: string =
     import.meta.env.VITE_API_BASE
     ?? (typeof window !== 'undefined' && window.location.port === '5173'
         ? 'http://localhost:8080/api'
@@ -42,23 +42,14 @@ function request<T>(path: string, errorMsg: string, init?: RequestInit): Promise
 }
 
 export function fetchAuthMe(): Promise<AuthMeResponse> {
-    if(IS_DEMO) {
-        return demoFetchAuthMe();
-    }
     return request<AuthMeResponse>('/auth/me', 'Failed to check auth status');
 }
 
 export function fetchAuthProviders(): Promise<AuthProvidersResponse> {
-    if(IS_DEMO) {
-        return demoFetchAuthProviders();
-    }
     return request<AuthProvidersResponse>('/auth/providers', 'Failed to fetch auth providers');
 }
 
 export function loginDev(personaId: string): Promise<AuthMeResponse> {
-    if(IS_DEMO) {
-        return demoLoginDev(personaId);
-    }
     return request<AuthMeResponse>(
         `/auth/login/dev?persona=${encodeURIComponent(personaId)}&format=json`,
         'Dev login failed',
@@ -67,9 +58,6 @@ export function loginDev(personaId: string): Promise<AuthMeResponse> {
 }
 
 export function logoutUser(): Promise<void> {
-    if(IS_DEMO) {
-        return demoLogoutUser();
-    }
     return fetch(`${API_BASE}/auth/logout`, {
         method: 'POST',
         credentials: 'include'
@@ -81,30 +69,18 @@ export function logoutUser(): Promise<void> {
 }
 
 export function fetchServices(): Promise<ServiceResponse[]> {
-    if(IS_DEMO) {
-        return demoFetchServices();
-    }
     return request<ServiceResponse[]>('/services', 'Failed to fetch services');
 }
 
 export function fetchVersions(service: string): Promise<VersionInfo[]> {
-    if(IS_DEMO) {
-        return demoFetchVersions(service);
-    }
     return request<VersionInfo[]>(`/services/${encodeURIComponent(service)}/versions`, `Failed to fetch versions for ${service}`);
 }
 
 export function fetchHistory(service: string): Promise<Record<string, DeploymentEvent[]>> {
-    if(IS_DEMO) {
-        return demoFetchHistory(service);
-    }
     return request<Record<string, DeploymentEvent[]>>(`/services/${encodeURIComponent(service)}/history`, `Failed to fetch history for ${service}`);
 }
 
 export function fetchDiff(service: string, fromVersion?: string, toVersion?: string): Promise<ChangelogDiff> {
-    if(IS_DEMO) {
-        return demoFetchDiff(service, fromVersion, toVersion);
-    }
     const params = new URLSearchParams();
     if(fromVersion) {
         params.set('from', fromVersion);
@@ -119,9 +95,6 @@ export function fetchDiff(service: string, fromVersion?: string, toVersion?: str
 }
 
 export function promote(payload: PromotionRequest): Promise<PromotionResult> {
-    if(IS_DEMO) {
-        return demoPromote(payload);
-    }
     return fetch(`${API_BASE}/promote`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -138,9 +111,6 @@ export function promote(payload: PromotionRequest): Promise<PromotionResult> {
 }
 
 export function triggerSync(): Promise<{status: string; message: string}> {
-    if(IS_DEMO) {
-        return demoTriggerSync();
-    }
     return request<{status: string; message: string}>('/webhook', 'Failed to trigger sync', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -149,9 +119,6 @@ export function triggerSync(): Promise<{status: string; message: string}> {
 }
 
 export function fetchServiceStatus(service: string, env?: string): Promise<Record<string, ClusterStatus>> {
-    if(IS_DEMO) {
-        return demoFetchServiceStatus(service, env);
-    }
     const suffix = env ? `?env=${encodeURIComponent(env)}` : '';
     return request<Record<string, ClusterStatus>>(
         `/services/${encodeURIComponent(service)}/status${suffix}`,
@@ -160,10 +127,24 @@ export function fetchServiceStatus(service: string, env?: string): Promise<Recor
 }
 
 export function fetchReleasePRs(service: string): Promise<Record<string, number[]>> {
-    if(IS_DEMO) {
-        return demoFetchReleasePRs(service);
-    }
     return fetch(`${API_BASE}/services/${encodeURIComponent(service)}/prs`, {credentials: 'include'})
         .then(res => (res.ok ? res.json() : {}))
         .catch(() => ({}));
 }
+
+type AssertExtends<T extends U, U> = T;
+type _LiveApiCheck = AssertExtends<{
+    API_BASE: typeof API_BASE;
+    fetchAuthMe: typeof fetchAuthMe;
+    fetchAuthProviders: typeof fetchAuthProviders;
+    loginDev: typeof loginDev;
+    logoutUser: typeof logoutUser;
+    fetchServices: typeof fetchServices;
+    fetchVersions: typeof fetchVersions;
+    fetchHistory: typeof fetchHistory;
+    fetchDiff: typeof fetchDiff;
+    promote: typeof promote;
+    triggerSync: typeof triggerSync;
+    fetchServiceStatus: typeof fetchServiceStatus;
+    fetchReleasePRs: typeof fetchReleasePRs;
+}, ApiClient>;

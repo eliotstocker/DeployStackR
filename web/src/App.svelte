@@ -10,7 +10,6 @@
     import LoginView from './components/LoginView.svelte';
     import EmbedWidget from './components/EmbedWidget.svelte';
 
-    const IS_DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
     const BASE_URL = import.meta.env.BASE_URL || '/';
 
     type ModalState = {
@@ -20,34 +19,30 @@
         version?: string;
     };
 
+    function trimmedPath(): string {
+        const path = window.location.pathname;
+        const trimmed = path.startsWith(BASE_URL) ? path.slice(BASE_URL.length) : path;
+        return trimmed.replace(/^\/+|\/+$/g, '');
+    }
+
     function parseEmbedRoute() {
         if(typeof window === 'undefined') {
             return {active: false, serviceSlug: '', envParam: '', themeParam: 'auto', titleParam: '', isAuthPopup: false};
         }
-        let cleanPath = '';
-        let searchStr = window.location.search;
-        if(IS_DEMO) {
-            const rawHash = window.location.hash.replace(/^#\/?/, '');
-            const [hashPath, hashQuery] = rawHash.split('?');
-            cleanPath = hashPath || '';
-            if(hashQuery) {
-                searchStr = `?${hashQuery}`;
-            }
-        } else {
-            const path = window.location.pathname;
-            const trimmed = path.startsWith(BASE_URL) ? path.slice(BASE_URL.length) : path;
-            cleanPath = trimmed.replace(/^\/+|\/+$/g, '');
-        }
+        const params = new URLSearchParams(window.location.search);
+        const embedParam = params.get('embed');
+        const cleanPath = trimmedPath();
+        const isLegacyEmbedPath = cleanPath === 'embed' || cleanPath.startsWith('embed/');
 
-        if(cleanPath !== 'embed' && !cleanPath.startsWith('embed/')) {
+        if(!embedParam && !isLegacyEmbedPath) {
             return {active: false, serviceSlug: '', envParam: '', themeParam: 'auto', titleParam: '', isAuthPopup: false};
         }
 
-        const params = new URLSearchParams(searchStr);
         const pathSlug = cleanPath.startsWith('embed/') ? decodeURIComponent(cleanPath.slice('embed/'.length)) : '';
+        const querySlug = embedParam && embedParam !== '1' && embedParam !== 'true' ? embedParam : '';
         return {
             active: true,
-            serviceSlug: params.get('service') || pathSlug,
+            serviceSlug: params.get('service') || querySlug || pathSlug,
             envParam: params.get('env') || '',
             themeParam: params.get('theme') || 'auto',
             titleParam: params.get('title') || '',
@@ -61,21 +56,18 @@
         if(typeof window === 'undefined') {
             return '';
         }
-        if(IS_DEMO) {
-            return window.location.hash.replace(/^#\/?/, '');
+        const fromQuery = new URLSearchParams(window.location.search).get('service');
+        if(fromQuery) {
+            return fromQuery;
         }
-        const path = window.location.pathname;
-        const trimmed = path.startsWith(BASE_URL) ? path.slice(BASE_URL.length) : path;
-        return trimmed.replace(/^\/+|\/+$/g, '');
+        return trimmedPath();
     }
 
     function updateUrlSlug(svcName: string, replace = false) {
         if(typeof window === 'undefined') {
             return;
         }
-        const nextUrl = IS_DEMO
-            ? (svcName ? `${BASE_URL}#${svcName}` : BASE_URL)
-            : (svcName ? `${BASE_URL}${svcName}` : BASE_URL);
+        const nextUrl = svcName ? `${BASE_URL}?service=${encodeURIComponent(svcName)}` : BASE_URL;
         if(replace) {
             window.history.replaceState(null, '', nextUrl);
         } else {
@@ -395,9 +387,9 @@
             })
             .finally(() => {
                 currentUser = null;
-                if(!IS_DEMO) {
-                    window.location.href = BASE_URL;
-                }
+                services = [];
+                selectedServiceName = '';
+                updateUrlSlug('', true);
             });
     }
 </script>

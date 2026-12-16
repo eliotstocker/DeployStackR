@@ -9,6 +9,33 @@ export type EnvDeploymentInfo = {
     pendingPR?: PendingPR;
 };
 
+const TIER_BADGE_CLASSES: Record<number, string> = {
+    1: 'badge-prod',
+    2: 'badge-preprod',
+    3: 'badge-staging',
+    4: 'badge-dev'
+};
+
+function getEnvTier(envName: string): number {
+    const lower = envName.toLowerCase().trim();
+    if(lower.includes('preview')) {
+        return 4;
+    }
+    if(lower.includes('pre') || lower.includes('canary') || lower.includes('uat')) {
+        return 2;
+    }
+    if(lower.includes('prod') || lower.includes('live') || lower === 'main' || lower === 'release') {
+        return 1;
+    }
+    if(lower.includes('stag') || lower.includes('qa') || lower.includes('test')) {
+        return 3;
+    }
+    if(lower.includes('dev') || lower.includes('sandbox') || lower.includes('local')) {
+        return 4;
+    }
+    return 5;
+}
+
 export function getEnvRank(envName: string, priorityList?: string[]): number {
     const name = envName.toLowerCase().trim();
 
@@ -19,21 +46,7 @@ export function getEnvRank(envName: string, priorityList?: string[]): number {
         }
     }
 
-    const base = 100;
-    if(name.includes('prod') || name.includes('live') || name === 'main' || name === 'release') {
-        return base + 10;
-    }
-    if(name.includes('pre') || name.includes('canary') || name.includes('uat')) {
-        return base + 20;
-    }
-    if(name.includes('stag') || name.includes('qa') || name.includes('test')) {
-        return base + 30;
-    }
-    if(name.includes('dev') || name.includes('sandbox') || name.includes('local') || name.includes('preview')) {
-        return base + 40;
-    }
-
-    return base + 50;
+    return 100 + getEnvTier(name) * 10;
 }
 
 export function sortEnvironments<T>(
@@ -52,20 +65,7 @@ export function sortEnvironments<T>(
 }
 
 export function getEnvBadgeClass(envName: string): string {
-    const lower = envName.toLowerCase();
-    if(lower.includes('pre')) {
-        return 'badge-preprod';
-    }
-    if(lower.includes('prod')) {
-        return 'badge-prod';
-    }
-    if(lower.includes('stag')) {
-        return 'badge-staging';
-    }
-    if(lower.includes('dev')) {
-        return 'badge-dev';
-    }
-    return 'badge-default';
+    return TIER_BADGE_CLASSES[getEnvTier(envName)] || 'badge-default';
 }
 
 export function formatShortVersion(v?: string, emptyLabel = 'n/a'): string {

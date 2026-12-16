@@ -485,15 +485,17 @@ func OrderedEnvironments(svcCfg *ServiceConfig, globalPriority []string) []strin
 }
 
 func envTierRank(name string) int {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(strings.TrimSpace(name))
 	switch {
-	case strings.Contains(lower, "pre"):
+	case strings.Contains(lower, "preview"):
+		return 4
+	case strings.Contains(lower, "pre") || strings.Contains(lower, "canary") || strings.Contains(lower, "uat"):
 		return 2
 	case strings.Contains(lower, "prod") || strings.Contains(lower, "live") || lower == "main" || lower == "release":
 		return 1
-	case strings.Contains(lower, "stag"):
+	case strings.Contains(lower, "stag") || strings.Contains(lower, "qa") || strings.Contains(lower, "test"):
 		return 3
-	case strings.Contains(lower, "dev"):
+	case strings.Contains(lower, "dev") || strings.Contains(lower, "sandbox") || strings.Contains(lower, "local"):
 		return 4
 	default:
 		return 5
