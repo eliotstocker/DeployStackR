@@ -128,13 +128,35 @@ func NewServer(deps Deps) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		w.Header().Set("Allow", "POST, DELETE, OPTIONS")
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-	case http.MethodDelete:
-		w.WriteHeader(http.StatusNoContent)
-	case http.MethodPost:
+	if r.Method == http.MethodGet || r.Method == http.MethodPost {
+		var user *auth.User
+		if s.deps.Auth != nil {
+			user = s.deps.Auth.GetUserFromDeploymentRequest(r)
+			hdrToken := auth.ExtractTokenFromHeader(r)
+			if user == nil && (s.deps.Auth.MCPOAuthEnabled() || strings.HasPrefix(hdrToken, auth.OAuthAccessTokenPrefix)) {
+				resourcePath := r.URL.Path
+				if resourcePath == "" {
+					resourcePath = "/mcp"
+				}
+				resourceMeta := auth.RequestOrigin(r) + "/.well-known/oauth-protected-resource" + resourcePath
+				if hdrToken != "" {
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="invalid_token", resource_metadata="%s"`, resourceMeta))
+				} else {
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, resourceMeta))
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized","error_description":"Authentication required"}`))
+				return
+			}
+		}
+
+		if r.Method == http.MethodGet {
+			w.Header().Set("Allow", "POST, DELETE, OPTIONS")
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
@@ -145,11 +167,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(body) > maxBodyBytes {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
-		}
-
-		var user *auth.User
-		if s.deps.Auth != nil {
-			user = s.deps.Auth.GetUserFromDeploymentRequest(r)
 		}
 
 		ctx := withRequestAuth(r.Context(), requestAuth{
@@ -166,6 +183,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(respBytes)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.Header().Set("Allow", "POST, DELETE, OPTIONS")
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)

@@ -22,7 +22,7 @@ Choose one primary login method for the dashboard UI (at most one OAuth provider
 :::tabs User authentication providers
 ### GitHub OAuth {#auth-github}
 :::callout Permissions model
-Requests `read:user`, `user:email`, `read:org`, and `repo`. Enforces `permissions.github_teams` and `permissions.require_repo_access` (`read`, `write`, `admin`) per service or environment, and uses the signed-in user's OAuth token when opening promotion Pull Requests.
+Requests `read:user`, `user:email`, `read:org`, and `repo`. Enforces `permissions.github_teams` and `permissions.require_repo_access` (`read`, `write`, `admin`) per service or environment, and uses the signed-in user's OAuth token when opening promotion Pull Requests. Also powers MCP OAuth 2.1 (CIMD) browser auto-login automatically with no extra callback URLs (while still accepting GitHub PATs for headless MCP clients).
 :::
 
 1. Open **GitHub Settings -> Developer settings -> OAuth Apps -> New OAuth App**.
@@ -41,7 +41,7 @@ kubectl create secret generic deploystackr-github-oauth \
 
 ### Google OAuth {#auth-google}
 :::callout Permissions model
-Requests `openid email profile` and derives domain groups (`all@<workspace-domain>` and `team@<email-domain>`) matched against `permissions.google_groups` (if `permissions` is omitted, any signed-in Google user can promote). Git commits and PRs use the server's `GITHUB_TOKEN` or SSH key, attributed to the Google user's name and email.
+Requests `openid email profile` and derives domain groups (`all@<workspace-domain>` and `team@<email-domain>`) matched against `permissions.google_groups` (if `permissions` is omitted, any signed-in Google user can promote). Git commits and PRs use the server's `GITHUB_TOKEN` or SSH key, attributed to the Google user's name and email. Also powers MCP OAuth 2.1 (CIMD) browser auto-login automatically with no extra callback URLs.
 :::
 
 1. Open **Google Cloud Console -> APIs & Services -> Credentials -> Create Credentials -> OAuth client ID** (Web application).

@@ -369,3 +369,36 @@ func TestOrderedEnvironments(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPOAuthConfigAndEnvOverride(t *testing.T) {
+	yamlFalse := `
+version: "1"
+auth:
+  mcp_oauth: false
+`
+	cfg, err := Parse([]byte(yamlFalse))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if cfg.Auth == nil || cfg.Auth.MCPOAuth == nil || *cfg.Auth.MCPOAuth {
+		t.Fatalf("expected mcp_oauth=false from YAML, got %+v", cfg.Auth)
+	}
+
+	t.Setenv("MCP_OAUTH_ENABLED", "true")
+	cfgEnvTrue, err := Parse([]byte(yamlFalse))
+	if err != nil {
+		t.Fatalf("Parse with env=true failed: %v", err)
+	}
+	if cfgEnvTrue.Auth == nil || cfgEnvTrue.Auth.MCPOAuth == nil || !*cfgEnvTrue.Auth.MCPOAuth {
+		t.Fatalf("expected MCP_OAUTH_ENABLED=true override, got %+v", cfgEnvTrue.Auth)
+	}
+
+	t.Setenv("MCP_OAUTH_ENABLED", "false")
+	cfgEnvFalse, err := Parse([]byte("version: \"1\"\n"))
+	if err != nil {
+		t.Fatalf("Parse with env=false failed: %v", err)
+	}
+	if cfgEnvFalse.Auth == nil || cfgEnvFalse.Auth.MCPOAuth == nil || *cfgEnvFalse.Auth.MCPOAuth {
+		t.Fatalf("expected MCP_OAUTH_ENABLED=false override, got %+v", cfgEnvFalse.Auth)
+	}
+}
