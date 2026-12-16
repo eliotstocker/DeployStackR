@@ -211,15 +211,34 @@ func TestGetServiceHistoryEndpoint(t *testing.T) {
 }
 
 func TestGetVersionsEndpoint(t *testing.T) {
-	srv, _ := setupTestServer(t)
+	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/org/oci-app/tags/list" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "org/oci-app",
+				"tags": []string{"v2.0.0", "v2.1.0"},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer regServer.Close()
 
-	req := httptest.NewRequest("GET", "/api/services/billing-service/versions", nil)
+	srv, _ := setupTestServer(t)
+	srv.cfg.Services["oci-app"] = &config.ServiceConfig{
+		DisplayName: "OCI App",
+		Source: config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/org/oci-app",
+		},
+	}
+
+	req := httptest.NewRequest("GET", "/api/services/oci-app/versions", nil)
 	rec := httptest.NewRecorder()
 
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", rec.Code)
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	var versions []map[string]interface{}
@@ -227,8 +246,41 @@ func TestGetVersionsEndpoint(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if len(versions) == 0 {
-		t.Fatalf("expected candidate versions")
+	if len(versions) != 2 || versions[0]["version"] != "v2.1.0" || versions[1]["version"] != "v2.0.0" {
+		t.Fatalf("expected real upstream versions [v2.1.0, v2.0.0], got %+v", versions)
+	}
+}
+
+func TestGetVersionsEndpoint_UpstreamError(t *testing.T) {
+	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer regServer.Close()
+
+	srv, _ := setupTestServer(t)
+	srv.cfg.Services["private-app"] = &config.ServiceConfig{
+		DisplayName: "Private App",
+		Source: config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/org/private-app",
+		},
+	}
+
+	req := httptest.NewRequest("GET", "/api/services/private-app/versions", nil)
+	rec := httptest.NewRecorder()
+
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected status 502 on upstream failure, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var errResp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("failed to decode error response: %v", err)
+	}
+	if errResp["error"] == "" {
+		t.Fatalf("expected non-empty error field in 502 response, got %+v", errResp)
 	}
 }
 

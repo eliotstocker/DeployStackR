@@ -469,7 +469,7 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 	prov := provider.NewProvider(svcCfg.Source)
 	versions, err := prov.GetVersions(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -278,4 +279,211 @@ func TestDeduplicateVersionsByDigest(t *testing.T) {
 			t.Fatalf("expected 1.2.0 with context info to win, got %+v", got)
 		}
 	})
+}
+
+func TestOCIProvider_ReturnsErrorOnFailure(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer regServer.Close()
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/myorg/private",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on 401, got versions: %+v", versions)
+		}
+		if len(versions) != 0 {
+			t.Fatalf("expected no fallback versions on error, got %+v", versions)
+		}
+	})
+
+	t.Run("server error", func(t *testing.T) {
+		regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer regServer.Close()
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/myorg/myapp",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on 500, got versions: %+v", versions)
+		}
+		if len(versions) != 0 {
+			t.Fatalf("expected no fallback versions on error, got %+v", versions)
+		}
+	})
+
+	t.Run("invalid json", func(t *testing.T) {
+		regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("{not-json"))
+		}))
+		defer regServer.Close()
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/myorg/myapp",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on invalid JSON, got versions: %+v", versions)
+		}
+		if len(versions) != 0 {
+			t.Fatalf("expected no fallback versions on error, got %+v", versions)
+		}
+	})
+
+	t.Run("unreachable server", func(t *testing.T) {
+		regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		regHost := regServer.URL[len("http://"):]
+		regServer.Close()
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "oci",
+			Repository: regHost + "/myorg/myapp",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on closed server, got versions: %+v", versions)
+		}
+		if len(versions) != 0 {
+			t.Fatalf("expected no fallback versions on error, got %+v", versions)
+		}
+	})
+}
+
+func TestGitHubReleasesProvider_ReturnsErrorOnFailure(t *testing.T) {
+	origBase := githubAPIBaseURL
+	t.Cleanup(func() {
+		githubAPIBaseURL = origBase
+	})
+
+	t.Run("200 returns real trimmed releases", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode([]ghRelease{
+				{TagName: "v2.1.0", Name: "2.1.0"},
+				{TagName: "v2.0.0", Name: "2.0.0"},
+			})
+		}))
+		defer ts.Close()
+		githubAPIBaseURL = ts.URL
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "github_releases",
+			Repository: "org/app",
+			TrimPrefix: "v",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(versions) != 2 || versions[0].Version != "2.1.0" || versions[1].Version != "2.0.0" {
+			t.Fatalf("unexpected releases: %+v", versions)
+		}
+	})
+
+	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			}))
+			defer ts.Close()
+			githubAPIBaseURL = ts.URL
+
+			p := NewProvider(config.SourceConfig{
+				Type:       "github_releases",
+				Repository: "org/app",
+			})
+			versions, err := p.GetVersions(context.Background())
+			if err == nil {
+				t.Fatalf("expected error on status %d, got versions: %+v", status, versions)
+			}
+			if len(versions) != 0 {
+				t.Fatalf("expected no fallback versions on error, got %+v", versions)
+			}
+		})
+	}
+
+	t.Run("invalid json", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("{bad"))
+		}))
+		defer ts.Close()
+		githubAPIBaseURL = ts.URL
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "github_releases",
+			Repository: "org/app",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on invalid JSON, got versions: %+v", versions)
+		}
+		if len(versions) != 0 {
+			t.Fatalf("expected no fallback versions on error, got %+v", versions)
+		}
+	})
+
+	t.Run("unreachable server", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		githubAPIBaseURL = ts.URL
+		ts.Close()
+
+		p := NewProvider(config.SourceConfig{
+			Type:       "github_releases",
+			Repository: "org/app",
+		})
+		versions, err := p.GetVersions(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on unreachable server, got versions: %+v", versions)
+		}
+		if len(versions) != 0 {
+			t.Fatalf("expected no fallback versions on error, got %+v", versions)
+		}
+	})
+}
+
+func TestGitTagsProvider_ReturnsErrorOnFailure(t *testing.T) {
+	p := NewProvider(config.SourceConfig{
+		Type:       "git_tags",
+		Repository: filepath.Join(t.TempDir(), "does-not-exist"),
+	})
+	versions, err := p.GetVersions(context.Background())
+	if err == nil {
+		t.Fatalf("expected error for nonexistent git repo, got versions: %+v", versions)
+	}
+	if len(versions) != 0 {
+		t.Fatalf("expected no fallback versions on error, got %+v", versions)
+	}
+}
+
+func TestContextEnricher_DoesNotPolluteOnUpstreamError(t *testing.T) {
+	origBase := githubAPIBaseURL
+	t.Cleanup(func() {
+		githubAPIBaseURL = origBase
+	})
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer ts.Close()
+	githubAPIBaseURL = ts.URL
+
+	versions := []VersionInfo{{Version: "v1.0.0"}}
+	svcCfg := &config.ServiceConfig{
+		Context: config.ContextConfig{
+			Repo: "org/app",
+		},
+	}
+	NewContextEnricher().Enrich(context.Background(), versions, svcCfg)
+
+	if versions[0].Changelog != "" || versions[0].ReleasedAt != nil {
+		t.Fatalf("expected no mock changelog or timestamp on upstream error, got %+v", versions[0])
+	}
 }
