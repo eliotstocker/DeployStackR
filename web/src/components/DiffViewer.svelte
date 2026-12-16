@@ -98,7 +98,7 @@
       {/if}
 
       <div class="toolbar-right-actions">
-        {#if diff?.diff_stat}
+        {#if diff?.diff_stat && !diff?.error}
           {@const formattedStat = formatDiffStat(diff.diff_stat)}
           {#if formattedStat}
             <div class="diff-stat-badge" title={formattedStat}>
@@ -155,6 +155,27 @@
             ? `${selectedEnvironment.charAt(0).toUpperCase() + selectedEnvironment.slice(1)} is currently running ${diff.to_version}. No new commits to deploy.`
             : 'The selected environment is already deployed to this version.'}
         </p>
+      </div>
+    </div>
+  {:else if diff.error}
+    <div class="diff-status-card context-warning" role="alert">
+      <div class="status-circle-warning" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+      </div>
+      <div class="status-info">
+        <div class="status-headline">
+          <span class="mono-code">{diff.to_version}</span>
+          {#if diff.from_version}
+            <span class="status-sep">←</span>
+            <span class="mono-code">{diff.from_version}</span>
+          {/if}
+          <span class="status-chip warning">Context Unavailable</span>
+        </div>
+        <p class="status-desc">{diff.error}</p>
       </div>
     </div>
   {:else if filteredCommits.length < 1}
@@ -562,6 +583,52 @@
   :global(html.dark) .status-chip.success {
     background: rgba(16, 185, 129, 0.2);
     color: #34d399;
+  }
+
+  .diff-status-card.context-warning {
+    background: rgba(245, 158, 11, 0.1);
+    border-color: rgba(217, 119, 6, 0.35);
+  }
+
+  :global(html.dark) .diff-status-card.context-warning {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(251, 191, 36, 0.35);
+  }
+
+  .status-circle-warning {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #fef3c7;
+    color: #b45309;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  :global(html.dark) .status-circle-warning {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fbbf24;
+  }
+
+  .status-chip.warning {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  :global(html.dark) .status-chip.warning {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fde68a;
+  }
+
+  .diff-status-card.context-warning .status-desc {
+    color: #78350f;
+    word-break: break-word;
+  }
+
+  :global(html.dark) .diff-status-card.context-warning .status-desc {
+    color: #fef3c7;
   }
 
   .status-desc {

@@ -53,6 +53,7 @@ type ChangelogDiff struct {
 	DiffStat    string      `json:"diff_stat,omitempty"`
 	RawDiff     string      `json:"raw_diff,omitempty"`
 	IsRollback  bool        `json:"is_rollback,omitempty"`
+	Error       string      `json:"error,omitempty"`
 }
 
 var (

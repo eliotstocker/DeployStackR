@@ -49,6 +49,7 @@
     let versions = $state<VersionInfo[]>([]);
     let historyMap = $state<Record<string, DeploymentEvent[]>>({});
     let loadingArtifacts = $state(true);
+    let versionsError = $state<string | null>(null);
     let releasePRs = $state<Record<string, number[]>>({});
 
     let liveClusterStatuses = $state<Record<string, ClusterStatus>>({});
@@ -207,6 +208,7 @@
     });
 
     function loadDetails(svcName: string) {
+        versionsError = null;
         const cached = getCachedVersions(svcName);
         if(cached) {
             versions = cached;
@@ -218,19 +220,29 @@
             loadingArtifacts = true;
         }
 
-        Promise.all([fetchVersions(svcName, true), fetchHistory(svcName)])
-            .then(([vers, hist]) => {
+        Promise.allSettled([fetchVersions(svcName, true), fetchHistory(svcName)])
+            .then(([versRes, histRes]) => {
                 if(lastLoadedSvc !== svcName) {
                     return;
                 }
-                const fresh = Array.isArray(vers) ? vers : [];
-                versions = fresh;
-                setCachedVersions(svcName, fresh);
-                historyMap = hist || {};
-                releasePRs = {...extractLocalReleasePRs(fresh), ...releasePRs};
-            })
-            .catch(err => {
-                console.error('Failed to load application details', err);
+                if(versRes.status === 'fulfilled') {
+                    const fresh = Array.isArray(versRes.value) ? versRes.value : [];
+                    versions = fresh;
+                    versionsError = null;
+                    setCachedVersions(svcName, fresh);
+                    releasePRs = {...extractLocalReleasePRs(fresh), ...releasePRs};
+                } else {
+                    const reason = versRes.reason;
+                    versionsError = reason instanceof Error
+                        ? reason.message
+                        : String(reason || 'Failed to fetch upstream versions');
+                    console.error('Failed to fetch versions', reason);
+                }
+                if(histRes.status === 'fulfilled') {
+                    historyMap = histRes.value || {};
+                } else {
+                    console.error('Failed to fetch history', histRes.reason);
+                }
             })
             .finally(() => {
                 if(lastLoadedSvc === svcName) {
@@ -615,10 +627,12 @@
         {historyMap}
         {releasePRs}
         {loadingArtifacts}
+        {versionsError}
         {liveClusterStatuses}
         {hoveredEnv}
         {canDeployAny}
         {onPromote}
+        onRetryVersions={loadDetails.bind(null, service.service)}
         onSelectChangelog={v => {
             selectedChangelog = v;
         }}

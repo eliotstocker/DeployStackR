@@ -33,6 +33,8 @@ type Provider interface {
 	GetVersions(ctx context.Context) ([]VersionInfo, error)
 }
 
+var githubAPIBaseURL = "https://api.github.com"
+
 // NewProvider instantiates the appropriate version provider based on source config.
 func NewProvider(cfg config.SourceConfig) Provider {
 	switch cfg.Type {
@@ -62,8 +64,10 @@ func (p *GitTagsProvider) GetVersions(ctx context.Context) ([]VersionInfo, error
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
 	if err != nil {
-		// Return graceful fallback if offline/mock
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
+			return nil, fmt.Errorf("git ls-remote %s: %w: %s", repo, err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return nil, fmt.Errorf("git ls-remote %s: %w", repo, err)
 	}
 
 	var filterRe *regexp.Regexp
@@ -109,14 +113,18 @@ type ghRelease struct {
 }
 
 func (p *GitHubReleasesProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
-	repo := strings.TrimPrefix(p.cfg.Repository, "https://github.com/")
+	repo := strings.TrimSpace(p.cfg.Repository)
+	if repo == "" {
+		return nil, fmt.Errorf("empty repository for github_releases provider")
+	}
+	repo = strings.TrimPrefix(repo, "https://github.com/")
 	repo = strings.TrimPrefix(repo, "github.com/")
 	repo = strings.TrimSuffix(repo, ".git")
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=100", repo)
+	url := fmt.Sprintf("%s/repos/%s/releases?per_page=100", strings.TrimRight(githubAPIBaseURL, "/"), repo)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("create github releases request for %s: %w", repo, err)
 	}
 
 	if token := config.GetGitHubToken(); token != "" {
@@ -127,16 +135,16 @@ func (p *GitHubReleasesProvider) GetVersions(ctx context.Context) ([]VersionInfo
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("fetch github releases for %s: %w", repo, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("github releases API returned status %d for %s", resp.StatusCode, repo)
 	}
 
 	var releases []ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("decode github releases for %s: %w", repo, err)
 	}
 
 	var filterRe *regexp.Regexp
@@ -245,6 +253,10 @@ func doOCIRequest(ctx context.Context, client *http.Client, method, reqURL, host
 }
 
 func (p *OCIProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
+	if strings.TrimSpace(p.cfg.Repository) == "" {
+		return nil, fmt.Errorf("empty repository for oci provider")
+	}
+
 	scheme, host, path := parseOCIRepo(p.cfg.Repository)
 	url := fmt.Sprintf("%s://%s/v2/%s/tags/list", scheme, host, path)
 
@@ -252,17 +264,17 @@ func (p *OCIProvider) GetVersions(ctx context.Context) ([]VersionInfo, error) {
 	effectiveAuthHeader := ""
 	resp, err := doOCIRequest(ctx, client, "GET", url, host, path, "", &effectiveAuthHeader)
 	if err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("fetch OCI tags for %s: %w", p.cfg.Repository, err)
 	}
 
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("OCI registry returned status %d for %s", resp.StatusCode, p.cfg.Repository)
 	}
 
 	var ociResp ociTagsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&ociResp); err != nil {
-		return fallbackVersions(p.cfg.Filter, p.cfg.TrimPrefix), nil
+		return nil, fmt.Errorf("decode OCI tags for %s: %w", p.cfg.Repository, err)
 	}
 
 	var filterRe *regexp.Regexp
@@ -541,58 +553,6 @@ func fetchRegistryToken(ctx context.Context, client *http.Client, realm, service
 		return tokenResp.Token
 	}
 	return tokenResp.AccessToken
-}
-
-// fallbackVersions provides sample versions matching filter if provider network is unreachable
-func fallbackVersions(filter, trimPrefix string) []VersionInfo {
-	var re *regexp.Regexp
-	if filter != "" {
-		re, _ = regexp.Compile(filter)
-	}
-
-	candidates := []string{"v1.4.2", "v1.4.1", "v1.4.0", "v1.3.9", "v1.3.0", "v1.2.1", "v1.2.0", "v1.1.0", "v1.0.0"}
-	var res []VersionInfo
-	now := time.Now()
-	for i, c := range candidates {
-		if re == nil || re.MatchString(c) {
-			t := now.Add(-time.Duration(i*24*3) * time.Hour)
-			ver := c
-			if trimPrefix != "" {
-				ver = strings.TrimPrefix(ver, trimPrefix)
-			}
-			res = append(res, VersionInfo{
-				Version:    ver,
-				ReleasedAt: &t,
-				Changelog:  sampleChangelog(c),
-			})
-		}
-	}
-	return res
-}
-
-func sampleChangelog(version string) string {
-	switch version {
-	case "v1.4.2":
-		return "### Bug Fixes\n- Resolved race condition in connection pooling under high concurrency\n- Fixed incorrect token expiry calculation in OAuth refresh handler\n\n### Improvements\n- Reduced payload deserialization overhead by 18%\n- Updated internal telemetry exporter to OpenMetrics standards"
-	case "v1.4.1":
-		return "### Features\n- Added support for PKCE in public OAuth authentication flows\n- Added configurable rate limiting per client API key\n\n### Maintenance\n- Bumped dependencies and applied critical security patches\n- Improved health check endpoint response latency"
-	case "v1.4.0":
-		return "### Highlights\n- Complete redesign of the authentication session management\n- Support for multi-factor TOTP verification\n\n### Breaking Changes\n- Legacy `/v1/auth/token` endpoint has been deprecated in favor of `/v2/oauth/token`"
-	case "v1.3.9":
-		return "### Maintenance\n- Security patch for crypto dependency\n- Fixed edge case in session revocation when revoking all devices"
-	case "v1.3.0":
-		return "### Features\n- Added enterprise SSO provider integration for Okta and Google Workspace\n- Improved audit log event streaming\n\n### Fixes\n- Corrected timezone handling in session audit events"
-	case "v1.2.1":
-		return "### Fixes\n- Fixed session timeout issue on mobile browsers\n- Minor typography and styling fixes"
-	case "v1.2.0":
-		return "### Features\n- Initial implementation of distributed Redis session cache\n- Zero-downtime signing key rotation support"
-	case "v1.1.0":
-		return "### Features\n- Added role-based access control (RBAC) permission matrices\n- Added webhook dispatch for user lifecycle events"
-	case "v1.0.0":
-		return "### Initial Release\n- Production-ready authentication engine\n- Secure password hashing with Argon2id\n- JWT signing and verification service"
-	default:
-		return ""
-	}
 }
 
 func sortVersions(versions []VersionInfo) {

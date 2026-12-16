@@ -211,15 +211,34 @@ func TestGetServiceHistoryEndpoint(t *testing.T) {
 }
 
 func TestGetVersionsEndpoint(t *testing.T) {
-	srv, _ := setupTestServer(t)
+	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/org/oci-app/tags/list" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "org/oci-app",
+				"tags": []string{"v2.0.0", "v2.1.0"},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer regServer.Close()
 
-	req := httptest.NewRequest("GET", "/api/services/billing-service/versions", nil)
+	srv, _ := setupTestServer(t)
+	srv.cfg.Services["oci-app"] = &config.ServiceConfig{
+		DisplayName: "OCI App",
+		Source: config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/org/oci-app",
+		},
+	}
+
+	req := httptest.NewRequest("GET", "/api/services/oci-app/versions", nil)
 	rec := httptest.NewRecorder()
 
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", rec.Code)
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	var versions []map[string]interface{}
@@ -227,8 +246,104 @@ func TestGetVersionsEndpoint(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if len(versions) == 0 {
-		t.Fatalf("expected candidate versions")
+	if len(versions) != 2 || versions[0]["version"] != "v2.1.0" || versions[1]["version"] != "v2.0.0" {
+		t.Fatalf("expected real upstream versions [v2.1.0, v2.0.0], got %+v", versions)
+	}
+}
+
+func TestGetVersionsEndpoint_OCITimestampFallbackWhenContextFails(t *testing.T) {
+	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/org/oci-ctx/tags/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "org/oci-ctx",
+				"tags": []string{"v2.1.0"},
+			})
+		case "/v2/org/oci-ctx/manifests/v2.1.0":
+			if r.Method == http.MethodHead {
+				w.Header().Set("Docker-Content-Digest", "sha256:12345")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"annotations": map[string]string{
+					"org.opencontainers.image.created": "2026-12-10T12:00:00Z",
+				},
+			})
+		case "/v2/org/oci-ctx/manifests/sha256:12345":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"annotations": map[string]string{
+					"org.opencontainers.image.created": "2026-12-10T12:00:00Z",
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer regServer.Close()
+
+	srv, _ := setupTestServer(t)
+	srv.cfg.Services["oci-ctx"] = &config.ServiceConfig{
+		DisplayName: "OCI Context Fallback",
+		Source: config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/org/oci-ctx",
+		},
+		Context: config.ContextConfig{
+			Repo: "http://127.0.0.1:1/org/nonexistent",
+		},
+	}
+
+	req := httptest.NewRequest("GET", "/api/services/oci-ctx/versions", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var versions []map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &versions); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if len(versions) != 1 || versions[0]["version"] != "v2.1.0" {
+		t.Fatalf("expected v2.1.0, got %+v", versions)
+	}
+	if versions[0]["released_at"] != "2026-12-10T12:00:00Z" {
+		t.Fatalf("expected released_at from OCI manifest fallback, got %+v", versions[0]["released_at"])
+	}
+}
+
+func TestGetVersionsEndpoint_UpstreamError(t *testing.T) {
+	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer regServer.Close()
+
+	srv, _ := setupTestServer(t)
+	srv.cfg.Services["private-app"] = &config.ServiceConfig{
+		DisplayName: "Private App",
+		Source: config.SourceConfig{
+			Type:       "oci",
+			Repository: regServer.URL[len("http://"):] + "/org/private-app",
+		},
+	}
+
+	req := httptest.NewRequest("GET", "/api/services/private-app/versions", nil)
+	rec := httptest.NewRecorder()
+
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected status 502 on upstream failure, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var errResp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("failed to decode error response: %v", err)
+	}
+	if errResp["error"] == "" {
+		t.Fatalf("expected non-empty error field in 502 response, got %+v", errResp)
 	}
 }
 
@@ -251,6 +366,13 @@ func TestGetDiffEndpoint(t *testing.T) {
 
 	if diff["from_version"] != "v1.3.0" || diff["to_version"] != "v1.4.0" {
 		t.Fatalf("unexpected diff range: %v", diff)
+	}
+	errMsg, _ := diff["error"].(string)
+	if errMsg == "" {
+		t.Fatalf("expected non-empty error when context repo cannot be fetched, got %v", diff)
+	}
+	if stat, ok := diff["diff_stat"].(string); ok && stat != "" {
+		t.Fatalf("expected no misleading diff_stat on context error, got %q", stat)
 	}
 }
 

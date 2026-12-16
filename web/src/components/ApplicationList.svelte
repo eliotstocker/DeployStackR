@@ -52,7 +52,7 @@
     let behindCount = $derived(
         services.filter(s => {
             const st = getTopEnvStatus(s);
-            return st && !st.is_up_to_date;
+            return st && Boolean(st.latest_version) && !st.is_up_to_date;
         }).length
     );
 

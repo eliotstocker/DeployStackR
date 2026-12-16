@@ -200,7 +200,7 @@
     {:else}
       <div class="popover-body">
         {#if error}
-          <div class="error-banner">
+          <div class="error-banner" role="alert">
             <svg
               width="14"
               height="14"
@@ -737,10 +737,16 @@
   .error-banner {
     background: #fee2e2;
     border: 1px solid #fecaca;
-    color: #b91c1c;
+    color: #991b1b;
     padding: 0.75rem;
     border-radius: var(--radius-md);
     font-size: 0.85rem;
+  }
+
+  :global(html.dark) .error-banner {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #fecaca;
   }
 
   /* Result view */
