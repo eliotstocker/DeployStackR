@@ -455,6 +455,17 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 		return
 	}
 
+	forceRefresh := r.URL.Query().Get("refresh") == "true"
+	if !forceRefresh {
+		s.serviceVersionsMu.Lock()
+		cached, ok := s.serviceVersionsCache[serviceName]
+		s.serviceVersionsMu.Unlock()
+		if ok && time.Now().Before(cached.fetchedAt.Add(versionsCacheTTL)) {
+			writeJSON(w, http.StatusOK, cached.versions)
+			return
+		}
+	}
+
 	prov := provider.NewProvider(svcCfg.Source)
 	versions, err := prov.GetVersions(r.Context())
 	if err != nil {
@@ -465,14 +476,25 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 	if versions == nil {
 		versions = []provider.VersionInfo{}
 	} else if len(versions) > 0 {
-		s.enricher.Enrich(r.Context(), versions, svcCfg)
+		s.enricher.Enrich(r.Context(), versions, svcCfg, forceRefresh)
 		versions = provider.DeduplicateVersionsByDigest(versions)
+		if strings.TrimSpace(svcCfg.Context.Repo) == "" {
+			provider.PopulateOCICreatedTimes(r.Context(), svcCfg.Source, versions)
+		}
 		verStrs := make([]string, 0, len(versions))
 		for _, v := range versions {
 			verStrs = append(verStrs, v.Version)
 		}
 		s.store.SetVersions(serviceName, verStrs)
 	}
+
+	s.serviceVersionsMu.Lock()
+	s.serviceVersionsCache[serviceName] = cachedVersionsEntry{
+		versions:  versions,
+		fetchedAt: time.Now(),
+	}
+	s.serviceVersionsMu.Unlock()
+
 	writeJSON(w, http.StatusOK, versions)
 }
 

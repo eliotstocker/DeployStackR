@@ -841,7 +841,7 @@ export async function fetchServices(): Promise<ServiceResponse[]> {
     return state.services.map(cloneService);
 }
 
-export async function fetchVersions(service: string): Promise<VersionInfo[]> {
+export async function fetchVersions(service: string, _refresh = false): Promise<VersionInfo[]> {
     return JSON.parse(JSON.stringify(state.versions[service] || []));
 }
 

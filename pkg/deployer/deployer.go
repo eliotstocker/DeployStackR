@@ -153,6 +153,21 @@ func (m *Manager) Promote(ctx context.Context, req PromotionRequest) (*Promotion
 		return nil, err
 	}
 
+	//update store immediately so status and service endpoints reflect the new target version right away
+	if m.store != nil && res != nil && res.Mode == "direct" {
+		m.store.RecordActiveEvent(req.Service, req.Environment, store.DeploymentEvent{
+			Service:       req.Service,
+			Environment:   req.Environment,
+			Version:       req.TargetVersion,
+			CommitSHA:     res.CommitSHA,
+			CommitMessage: req.Comment,
+			AuthorName:    req.User,
+			AuthorEmail:   req.Email,
+			DeployedAt:    time.Now(),
+			IsActive:      true,
+		})
+	}
+
 	// Trigger immediate re-index of the service so store and UI reflect changes
 	if m.indexer != nil {
 		m.bgWG.Add(1)

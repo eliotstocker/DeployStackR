@@ -22,12 +22,18 @@ import (
 
 const (
 	releasePRsCacheTTL = 5 * time.Minute
+	versionsCacheTTL   = 5 * time.Minute
 	maxWebhookBodySize = 4 << 20
 )
 
 type cachedReleasePRs struct {
 	data      map[string][]int
 	expiresAt time.Time
+}
+
+type cachedVersionsEntry struct {
+	versions  []provider.VersionInfo
+	fetchedAt time.Time
 }
 
 // Server sets up HTTP routing and orchestrates API calls.
@@ -44,25 +50,28 @@ type Server struct {
 	mux            *http.ServeMux
 	enricher       *provider.ContextEnricher
 
-	releasePRsMu    sync.Mutex
-	releasePRsCache map[string]cachedReleasePRs
+	releasePRsMu         sync.Mutex
+	releasePRsCache      map[string]cachedReleasePRs
+	serviceVersionsMu    sync.Mutex
+	serviceVersionsCache map[string]cachedVersionsEntry
 }
 
 // NewServer initializes the API server with all subsystems.
 func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, dep *deployer.Manager, distFS fs.FS) *Server {
 	enricher := provider.NewContextEnricher()
 	srv := &Server{
-		cfg:             cfg,
-		store:           s,
-		indexer:         idx,
-		deployer:        dep,
-		dispatcher:      webhook.NewDispatcher(cfg),
-		clusterChecker:  cluster.NewChecker(cfg.Cluster),
-		distFS:          distFS,
-		authMgr:         auth.NewAuthManager(cfg.Auth),
-		mux:             http.NewServeMux(),
-		enricher:        enricher,
-		releasePRsCache: make(map[string]cachedReleasePRs),
+		cfg:                  cfg,
+		store:                s,
+		indexer:              idx,
+		deployer:             dep,
+		dispatcher:           webhook.NewDispatcher(cfg),
+		clusterChecker:       cluster.NewChecker(cfg.Cluster),
+		distFS:               distFS,
+		authMgr:              auth.NewAuthManager(cfg.Auth),
+		mux:                  http.NewServeMux(),
+		enricher:             enricher,
+		releasePRsCache:      make(map[string]cachedReleasePRs),
+		serviceVersionsCache: make(map[string]cachedVersionsEntry),
 	}
 	srv.mcpServer = mcp.NewServer(mcp.Deps{
 		Config:         cfg,

@@ -313,10 +313,14 @@ func (c *Checker) GetDeploymentStatus(ctx context.Context, namespace, deployment
 }
 
 func (c *Checker) setCache(key string, status *Status) {
+	ttl := c.ttl
+	if status != nil && (status.Status == "pending" || status.Status == "progressing") {
+		ttl = 2 * time.Second
+	}
 	c.cacheMu.Lock()
 	c.cache[key] = cacheEntry{
 		status:    status,
-		expiresAt: time.Now().Add(c.ttl),
+		expiresAt: time.Now().Add(ttl),
 	}
 	c.cacheMu.Unlock()
 }

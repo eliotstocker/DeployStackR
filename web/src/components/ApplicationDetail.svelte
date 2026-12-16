@@ -71,6 +71,7 @@
         Object.keys(service.user_permissions || {}).length < 1
             || Object.values(service.user_permissions || {}).some(p => p.can_deploy)
     );
+    let lastPolledService = '';
 
     function isEnvBusy(envView: {pending_pr?: unknown; cluster_status?: ClusterStatus}, live?: ClusterStatus): boolean {
         if(envView.pending_pr) {
@@ -89,8 +90,9 @@
                 fetchServiceStatus(service.service)
                     .then(res => {
                         liveClusterStatuses = res;
-                        const stillBusy = Object.values(res)
-                            .some(s => s.status === 'progressing' || s.status === 'pending');
+                        //stop polling once rollout completes, fails, or cluster status is unavailable
+                        const stillBusy = Object.keys(res).length > 0
+                            && Object.values(res).some(s => s.status === 'progressing' || s.status === 'pending');
                         if(!stillBusy && pollTimer) {
                             clearInterval(pollTimer);
                             pollTimer = null;
@@ -106,14 +108,30 @@
 
     $effect(() => {
         const svcName = service.service;
+        if(svcName !== lastPolledService) {
+            lastPolledService = svcName;
+            liveClusterStatuses = {};
+            if(pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        }
         const envSnapshot = Object.entries(service.environments || {})
             .map(([k, v]) => `${k}:${v.active_version}:${v.cluster_status?.status || ''}:${v.pending_pr?.pr_number || ''}`)
             .join('|');
         if(svcName && envSnapshot !== undefined) {
             fetchServiceStatus(svcName)
                 .then(res => {
+                    if(service.service !== svcName) {
+                        return;
+                    }
                     liveClusterStatuses = res;
-                    checkAndPollStatuses();
+                    if(Object.keys(res).length > 0) {
+                        checkAndPollStatuses();
+                    } else if(pollTimer) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                    }
                 })
                 .catch(() => {});
         }
@@ -129,6 +147,57 @@
         }
     });
 
+    const memoryVersionsCache = new Map<string, VersionInfo[]>();
+
+    function getCachedVersions(svcName: string): VersionInfo[] | null {
+        const mem = memoryVersionsCache.get(svcName);
+        if(mem && mem.length > 0) {
+            return mem;
+        }
+        if(typeof window === 'undefined') {
+            return null;
+        }
+        try {
+            const raw = localStorage.getItem(`deploystackr_versions_cache:${svcName}`);
+            if(!raw) {
+                return null;
+            }
+            const parsed = JSON.parse(raw);
+            if(Array.isArray(parsed) && parsed.length > 0) {
+                memoryVersionsCache.set(svcName, parsed);
+                return parsed;
+            }
+        } catch {
+            return null;
+        }
+        return null;
+    }
+
+    function setCachedVersions(svcName: string, data: VersionInfo[]) {
+        memoryVersionsCache.set(svcName, data);
+        if(typeof window === 'undefined') {
+            return;
+        }
+        try {
+            localStorage.setItem(`deploystackr_versions_cache:${svcName}`, JSON.stringify(data));
+        } catch {
+            //ignore storage quota errors
+        }
+    }
+
+    function extractLocalReleasePRs(vers: VersionInfo[]): Record<string, number[]> {
+        const localPRs: Record<string, number[]> = {};
+        vers.forEach(v => {
+            if(v.changelog) {
+                const found = extractPRsFromText(v.changelog);
+                if(found.length > 0) {
+                    localPRs[v.version] = found;
+                }
+            }
+        });
+        return localPRs;
+    }
+
     let lastLoadedSvc = $state('');
     $effect(() => {
         if(service.service && service.service !== lastLoadedSvc) {
@@ -138,32 +207,35 @@
     });
 
     function loadDetails(svcName: string) {
-        loadingArtifacts = true;
-        releasePRs = {};
+        const cached = getCachedVersions(svcName);
+        if(cached) {
+            versions = cached;
+            releasePRs = extractLocalReleasePRs(cached);
+            loadingArtifacts = false;
+        } else {
+            versions = [];
+            releasePRs = {};
+            loadingArtifacts = true;
+        }
 
-        Promise.all([fetchVersions(svcName), fetchHistory(svcName)])
+        Promise.all([fetchVersions(svcName, true), fetchHistory(svcName)])
             .then(([vers, hist]) => {
-                const list = Array.isArray(vers) ? vers : [];
-                versions = list;
+                if(lastLoadedSvc !== svcName) {
+                    return;
+                }
+                const fresh = Array.isArray(vers) ? vers : [];
+                versions = fresh;
+                setCachedVersions(svcName, fresh);
                 historyMap = hist || {};
-
-                //pre-populate PR badges from release notes already fetched
-                const localPRs: Record<string, number[]> = {};
-                list.forEach(v => {
-                    if(v.changelog) {
-                        const found = extractPRsFromText(v.changelog);
-                        if(found.length > 0) {
-                            localPRs[v.version] = found;
-                        }
-                    }
-                });
-                releasePRs = localPRs;
+                releasePRs = {...extractLocalReleasePRs(fresh), ...releasePRs};
             })
             .catch(err => {
                 console.error('Failed to load application details', err);
             })
             .finally(() => {
-                loadingArtifacts = false;
+                if(lastLoadedSvc === svcName) {
+                    loadingArtifacts = false;
+                }
             });
 
         //enrich PR links asynchronously from backend

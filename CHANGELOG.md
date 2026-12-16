@@ -1,3 +1,24 @@
+# [1.7.0](https://github.com/eliotstocker/deploystackr/compare/v1.6.0...v1.7.0) (2026-12-15)
+
+
+### Features
+
+* **ast:** add HCL (.tf, .tfvars, .hcl) parser and mutator ([#4](https://github.com/eliotstocker/deploystackr/issues/4)) ([5fd42a7](https://github.com/eliotstocker/deploystackr/commit/5fd42a740a551809f12c16cdb1ab926611b7e188))
+
+# [1.6.0](https://github.com/eliotstocker/deploystackr/compare/v1.5.1...v1.6.0) (2026-12-15)
+
+
+### Features
+
+* add version caching, OCI timestamps, and optimistic rollout status updates ([#5](https://github.com/eliotstocker/deploystackr/issues/5)) ([0a9bccd](https://github.com/eliotstocker/deploystackr/commit/0a9bccdfa7ba452dc989c0446f46d7ba0b792b78))
+
+## [1.5.1](https://github.com/eliotstocker/deploystackr/compare/v1.5.0...v1.5.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **test:** use main branch in indexer test and drain background reindex on cleanup ([c5f37c9](https://github.com/eliotstocker/deploystackr/commit/c5f37c9c94b4e5fd270afa521646d8fe90be1906))
+
 # [1.5.0](https://github.com/eliotstocker/deploystackr/compare/v1.4.2...v1.5.0) (2026-12-15)
 
 

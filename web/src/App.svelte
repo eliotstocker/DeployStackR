@@ -181,7 +181,21 @@
         error = '';
         return fetchServices()
             .then(list => {
-                services = list;
+                const prevByService = new Map(services.map(s => [s.service, s]));
+                services = list.map(svc => {
+                    const prev = prevByService.get(svc.service);
+                    if(!prev) {
+                        return svc;
+                    }
+                    const mergedEnvs = {...svc.environments};
+                    Object.entries(mergedEnvs).forEach(([envName, envView]) => {
+                        const prevStatus = prev.environments?.[envName]?.cluster_status;
+                        if(!envView.cluster_status && prevStatus && (prevStatus.status === 'pending' || prevStatus.status === 'progressing')) {
+                            mergedEnvs[envName] = {...envView, cluster_status: prevStatus};
+                        }
+                    });
+                    return {...svc, environments: mergedEnvs};
+                });
                 let slug = getSlugFromPath();
                 if(!slug && typeof localStorage !== 'undefined') {
                     const saved = localStorage.getItem('deploystackr_return_to') || '';

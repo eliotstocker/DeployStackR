@@ -265,6 +265,33 @@ func (s *MemoryStore) SetEvents(service, env string, events []DeploymentEvent) {
 	s.events[service][env] = events
 }
 
+// RecordActiveEvent atomically prepends a newly promoted active deployment event.
+func (s *MemoryStore) RecordActiveEvent(service, env string, evt DeploymentEvent) {
+	s.Lock()
+	defer s.Unlock()
+
+	if _, ok := s.events[service]; !ok {
+		s.events[service] = make(map[string][]DeploymentEvent)
+	}
+	existing := s.events[service][env]
+	updated := make([]DeploymentEvent, 0, len(existing)+1)
+	evt.IsActive = true
+	evt.RetiredAt = nil
+	updated = append(updated, evt)
+	if len(existing) > 0 {
+		prev := existing[0]
+		prev.IsActive = false
+		now := evt.DeployedAt
+		if now.IsZero() {
+			now = time.Now()
+		}
+		prev.RetiredAt = &now
+		updated = append(updated, prev)
+		updated = append(updated, existing[1:]...)
+	}
+	s.events[service][env] = updated
+}
+
 // GetHistory returns all deployment events for a service grouped by environment.
 func (s *MemoryStore) GetHistory(service string) map[string][]DeploymentEvent {
 	s.RLock()

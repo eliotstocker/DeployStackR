@@ -17,7 +17,7 @@ export type ApiClient = {
     loginDev: (personaId: string) => Promise<AuthMeResponse>;
     logoutUser: () => Promise<void>;
     fetchServices: () => Promise<ServiceResponse[]>;
-    fetchVersions: (service: string) => Promise<VersionInfo[]>;
+    fetchVersions: (service: string, refresh?: boolean) => Promise<VersionInfo[]>;
     fetchHistory: (service: string) => Promise<Record<string, DeploymentEvent[]>>;
     fetchDiff: (service: string, fromVersion?: string, toVersion?: string) => Promise<ChangelogDiff>;
     promote: (payload: PromotionRequest) => Promise<PromotionResult>;
@@ -72,8 +72,12 @@ export function fetchServices(): Promise<ServiceResponse[]> {
     return request<ServiceResponse[]>('/services', 'Failed to fetch services');
 }
 
-export function fetchVersions(service: string): Promise<VersionInfo[]> {
-    return request<VersionInfo[]>(`/services/${encodeURIComponent(service)}/versions`, `Failed to fetch versions for ${service}`);
+export function fetchVersions(service: string, refresh = false): Promise<VersionInfo[]> {
+    const qs = refresh ? '?refresh=true' : '';
+    return request<VersionInfo[]>(
+        `/services/${encodeURIComponent(service)}/versions${qs}`,
+        `Failed to fetch versions for ${service}`
+    );
 }
 
 export function fetchHistory(service: string): Promise<Record<string, DeploymentEvent[]>> {

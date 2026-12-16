@@ -30,7 +30,7 @@ func NewContextEnricher() *ContextEnricher {
 }
 
 // Enrich overlays missing descriptions, changelogs, release timestamps, and prerelease flags from context releases.
-func (ce *ContextEnricher) Enrich(ctx context.Context, versions []VersionInfo, svcCfg *config.ServiceConfig) {
+func (ce *ContextEnricher) Enrich(ctx context.Context, versions []VersionInfo, svcCfg *config.ServiceConfig, forceRefresh ...bool) {
 	if ce == nil || svcCfg == nil || len(versions) < 1 {
 		return
 	}
@@ -39,13 +39,14 @@ func (ce *ContextEnricher) Enrich(ctx context.Context, versions []VersionInfo, s
 		return
 	}
 	tagPrefix := svcCfg.Context.GetTagPrefix()
+	force := len(forceRefresh) > 0 && forceRefresh[0]
 
 	ce.mu.Lock()
 	entry, found := ce.cache[contextRepo]
 	ce.mu.Unlock()
 
 	var ctxVersions []VersionInfo
-	if found && time.Now().Before(entry.expiresAt) {
+	if found && !force && time.Now().Before(entry.expiresAt) {
 		ctxVersions = entry.versions
 	} else {
 		enrichCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -64,6 +65,9 @@ func (ce *ContextEnricher) Enrich(ctx context.Context, versions []VersionInfo, s
 				expiresAt: time.Now().Add(contextCacheTTL),
 			}
 			ce.mu.Unlock()
+		} else if found {
+			//fall back to stale cache if upstream fails
+			ctxVersions = entry.versions
 		}
 	}
 
