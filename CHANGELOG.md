@@ -1,3 +1,10 @@
+## [1.8.2](https://github.com/eliotstocker/deploystackr/compare/v1.8.1...v1.8.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **auth:** use request origin for OAuth callbacks and update bot email ([ff187e1](https://github.com/eliotstocker/deploystackr/commit/ff187e1890d9bfb141419ee25e232985309fc9b3))
+
 ## [1.8.1](https://github.com/eliotstocker/deploystackr/compare/v1.8.0...v1.8.1) (2026-12-16)
 
 

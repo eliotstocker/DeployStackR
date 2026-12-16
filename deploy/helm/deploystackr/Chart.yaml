@@ -2,8 +2,8 @@ apiVersion: v2
 name: deploystackr
 description: Lightweight GitOps promotion dashboard and version promotion trigger
 type: application
-version: 1.8.1
-appVersion: "1.8.1"
+version: 1.8.2
+appVersion: "1.8.2"
 home: https://deploystac.kr
 sources:
   - https://github.com/eliotstocker/deploystackr
