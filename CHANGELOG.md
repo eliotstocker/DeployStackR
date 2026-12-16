@@ -1,3 +1,10 @@
+## [1.8.4](https://github.com/eliotstocker/DeployStackR/compare/v1.8.3...v1.8.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* shallow-clone promotions, support HTTPRoute timeouts, and handle non-JSON errors ([#9](https://github.com/eliotstocker/DeployStackR/issues/9)) ([edb0889](https://github.com/eliotstocker/DeployStackR/commit/edb0889575b2907f7d050a4afb8dbc0381913b14))
+
 ## [1.8.3](https://github.com/eliotstocker/DeployStackR/compare/v1.8.2...v1.8.3) (2026-12-16)
 
 
