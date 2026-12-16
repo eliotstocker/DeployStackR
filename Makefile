@@ -1,8 +1,9 @@
 VERSION ?= dev
 DIST_DIR ?= dist
+IMAGE_NAME ?= eliotstocker/deploystackr
 TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
-.PHONY: build-web build-release website clean
+.PHONY: build-web build-release release-prepare release-publish website clean
 
 build-web:
 	npm --prefix web ci
@@ -36,6 +37,36 @@ build-release: build-web
 		shasum -a 256 deploystackr_* > checksums.txt; \
 	fi
 	@echo "Release artifacts written to $(DIST_DIR)/"
+
+release-prepare: build-release
+	@awk -v ver="$(VERSION)" '{ sub(/^version:.*/, "version: " ver); sub(/^appVersion:.*/, "appVersion: \"" ver "\""); print }' deploy/helm/deploystackr/Chart.yaml > deploy/helm/deploystackr/Chart.yaml.tmp
+	@mv deploy/helm/deploystackr/Chart.yaml.tmp deploy/helm/deploystackr/Chart.yaml
+	helm lint deploy/helm/deploystackr
+	@mkdir -p "$(DIST_DIR)/charts"
+	helm package deploy/helm/deploystackr --version "$(VERSION)" --app-version "$(VERSION)" -d "$(DIST_DIR)/charts"
+
+release-publish:
+	@set -e; \
+	ver="$(VERSION)"; \
+	major_minor="$${ver%.*}"; \
+	owner="$${GITHUB_REPOSITORY_OWNER:-eliotstocker}"; \
+	owner=$$(printf '%s' "$$owner" | tr '[:upper:]' '[:lower:]'); \
+	cache_flags=""; \
+	if [ "$${GITHUB_ACTIONS:-}" = "true" ]; then cache_flags="--cache-from type=gha --cache-to type=gha,mode=max"; fi; \
+	docker buildx build \
+		--platform linux/amd64,linux/arm64 \
+		--push \
+		$$cache_flags \
+		--label "org.opencontainers.image.source=https://github.com/$${GITHUB_REPOSITORY:-eliotstocker/deploystackr}" \
+		--label "org.opencontainers.image.version=$$ver" \
+		-t "ghcr.io/$(IMAGE_NAME):latest" \
+		-t "ghcr.io/$(IMAGE_NAME):$$ver" \
+		-t "ghcr.io/$(IMAGE_NAME):$$major_minor" \
+		-t "$(IMAGE_NAME):latest" \
+		-t "$(IMAGE_NAME):$$ver" \
+		-t "$(IMAGE_NAME):$$major_minor" \
+		.; \
+	helm push "$(DIST_DIR)/charts/deploystackr-$${ver}.tgz" "oci://ghcr.io/$$owner/charts"
 
 website:
 	@[ -d node_modules ] || npm ci
