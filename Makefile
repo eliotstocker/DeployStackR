@@ -2,7 +2,7 @@ VERSION ?= dev
 DIST_DIR ?= dist
 TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
-.PHONY: build-web build-release clean
+.PHONY: build-web build-release website clean
 
 build-web:
 	npm --prefix web ci
@@ -37,5 +37,12 @@ build-release: build-web
 	fi
 	@echo "Release artifacts written to $(DIST_DIR)/"
 
+website:
+	@[ -d node_modules ] || npm ci
+	@[ -d web/node_modules ] || npm --prefix web ci
+	npm --prefix web run build:demo
+	npm run build:site
+
 clean:
-	rm -rf "$(DIST_DIR)"
+	rm -rf "$(DIST_DIR)" web/dist site/demo
+	rm -f site/*.html site/assets/style.css site/llms.txt site/sitemap.xml site/robots.txt

@@ -46,8 +46,121 @@ jobs:
       - name: Go build
         run: go build ./...
 
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Set up Helm
         uses: azure/setup-helm@v4
 
-      - name: Helm lint
-        run: helm lint deploy/helm/deploystackr
+      - name: Helm lint and template matrix
+        run: |
+          CHART="deploy/helm/deploystackr"
+          helm lint --strict "$CHART"
+
+          assert_render() {
+            local name="$1"
+            shift
+            echo "=== Testing scenario: $name ==="
+            local tmp="/tmp/helm-${name}.yaml"
+            helm lint "$CHART" "$@"
+            helm template test "$CHART" --namespace deploystackr "$@" > "$tmp"
+            SCENARIO="$name" ruby -ryaml -e '
+              docs = YAML.load_stream(File.read(ARGV[0])).compact
+              by_kind = docs.group_by { |d| d["kind"] }
+              sa = by_kind.dig("ServiceAccount", 0)
+              dep = by_kind.dig("Deployment", 0) || raise("missing Deployment")
+              env_map = dep.dig("spec", "template", "spec", "containers", 0, "env").each_with_object({}) do |e, h|
+                h[e["name"]] = e["value"] || e["valueFrom"]
+              end
+              vols = dep.dig("spec", "template", "spec", "volumes").map { |v| v["name"] }
+
+              case ENV["SCENARIO"]
+              when "defaults"
+                raise "expected RollingUpdate" unless dep.dig("spec", "strategy", "type") == "RollingUpdate"
+                raise "expected emptyDir" unless dep.dig("spec", "template", "spec", "volumes", 0).key?("emptyDir")
+                raise "expected automount false" unless sa["automountServiceAccountToken"] == false
+                %w[Ingress HTTPRoute Certificate ReferenceGrant ClusterRole Role PersistentVolumeClaim ExternalSecret Secret ConfigMap].each do |k|
+                  raise "unexpected #{k} in defaults" if by_kind.key?(k)
+                end
+              when "ingress-persistence-secrets"
+                raise "expected Recreate" unless dep.dig("spec", "strategy", "type") == "Recreate"
+                %w[Ingress PersistentVolumeClaim ConfigMap Secret].each { |k| raise "missing #{k}" unless by_kind[k]&.size == 1 }
+                %w[GITHUB_CLIENT_ID GITHUB_TOKEN SSH_KEY_PATH].each { |v| raise "missing env #{v}" unless env_map.key?(v) }
+              when "gateway-cert-cluster-status"
+                raise "unexpected Ingress" if by_kind.key?("Ingress")
+                raise "unexpected Role" if by_kind.key?("Role")
+                %w[HTTPRoute Certificate ReferenceGrant ClusterRole ClusterRoleBinding].each { |k| raise "missing #{k}" unless by_kind[k]&.size == 1 }
+                cert = by_kind["Certificate"][0]
+                raise "bad dnsNames" unless cert.dig("spec", "dnsNames") == ["deploy.example.com"]
+                rg = by_kind["ReferenceGrant"][0]
+                raise "bad ReferenceGrant from" unless rg.dig("spec", "from", 0, "namespace") == "envoy-gateway-system"
+                raise "bad ReferenceGrant to" unless rg.dig("spec", "to", 0, "name") == cert.dig("spec", "secretName")
+                raise "expected automount true" unless sa["automountServiceAccountToken"] == true
+                raise "expected CLUSTER_STATUS_ENABLED=true" unless env_map["CLUSTER_STATUS_ENABLED"] == "true"
+              when "namespaced-google-externalsecrets"
+                raise "unexpected ClusterRole" if by_kind.key?("ClusterRole")
+                roles = by_kind["Role"] || []
+                raise "expected 2 Roles" unless roles.map { |r| r.dig("metadata", "namespace") }.sort == %w[production staging]
+                raise "expected 2 RoleBindings" unless (by_kind["RoleBinding"] || []).size == 2
+                raise "expected 5 ExternalSecrets" unless (by_kind["ExternalSecret"] || []).size == 5
+                %w[GOOGLE_CLIENT_ID GITHUB_TOKEN SSH_KEY_PATH CLUSTER_STATUS_ENABLED].each { |v| raise "missing env #{v}" unless env_map.key?(v) }
+              when "disabled-sa-rbac-refgrant"
+                %w[ServiceAccount ClusterRole ClusterRoleBinding Role RoleBinding ReferenceGrant].each do |k|
+                  raise "unexpected #{k}" if by_kind.key?(k)
+                end
+                raise "missing Certificate" unless by_kind["Certificate"]&.size == 1
+                raise "expected CLUSTER_STATUS_ENABLED=true" unless env_map["CLUSTER_STATUS_ENABLED"] == "true"
+              end
+              puts "OK (#{ENV["SCENARIO"]}: #{docs.size} manifests)"
+            ' "$tmp"
+          }
+
+          assert_render defaults
+
+          assert_render ingress-persistence-secrets \
+            --set persistence.enabled=true \
+            --set ingress.enabled=true \
+            --set auth.githubOAuth.existingSecret=gh-oauth \
+            --set auth.githubToken.value=tok123 \
+            --set auth.sshKey.existingSecret=git-ssh \
+            --set auth.sshKey.keyFile=id_ed25519 \
+            --set config.content="version: '1'"
+
+          assert_render gateway-cert-cluster-status \
+            --set clusterStatus.enabled=true \
+            --set gateway.enabled=true \
+            --set 'gateway.parentRefs[0].name=eg-gateway' \
+            --set 'gateway.parentRefs[0].namespace=envoy-gateway-system' \
+            --set 'gateway.hostnames[0]=deploy.example.com' \
+            --set certificate.enabled=true \
+            --set certificate.issuerRef.name=letsencrypt \
+            --set certificate.referenceGrant.enabled=true
+
+          assert_render namespaced-google-externalsecrets \
+            --set clusterStatus.enabled=true \
+            --set 'clusterStatus.namespaces={production,staging}' \
+            --set externalSecrets.enabled=true \
+            --set externalSecrets.secretStoreRef.name=aws-sm \
+            --set externalSecrets.googleOAuth.enabled=true \
+            --set externalSecrets.googleOAuth.clientId.key=g-id \
+            --set externalSecrets.googleOAuth.clientSecret.key=g-sec \
+            --set externalSecrets.githubToken.enabled=true \
+            --set externalSecrets.githubToken.key=gh-tok \
+            --set externalSecrets.sshKey.enabled=true \
+            --set externalSecrets.sshKey.key=ssh \
+            --set externalSecrets.gpgKey.enabled=true \
+            --set externalSecrets.gpgKey.key=gpg \
+            --set externalSecrets.registryAuth.enabled=true \
+            --set externalSecrets.registryAuth.key=reg
+
+          assert_render disabled-sa-rbac-refgrant \
+            --set serviceAccount.create=false \
+            --set clusterStatus.enabled=true \
+            --set clusterStatus.createRbac=false \
+            --set certificate.enabled=true \
+            --set certificate.issuerRef.name=letsencrypt \
+            --set 'certificate.dnsNames[0]=deploy.example.com' \
+            --set certificate.referenceGrant.enabled=false
