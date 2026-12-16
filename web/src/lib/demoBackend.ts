@@ -822,7 +822,8 @@ export async function fetchAuthProviders(): Promise<AuthProvidersResponse> {
     return {
         providers: ['dev'],
         dev_mode: true,
-        personas: DEMO_PERSONAS
+        personas: DEMO_PERSONAS,
+        version: 'demo'
     };
 }
 

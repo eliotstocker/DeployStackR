@@ -22,7 +22,7 @@ build-release: build-web
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
 		bin="deploystackr$$ext"; \
 		echo "Building $$os/$$arch..."; \
-		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags="-s -w" -o "$$stage/$$bin" ./cmd/server; \
+		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags="-s -w -X deploystackr/pkg/version.Version=$(VERSION)" -o "$$stage/$$bin" ./cmd/server; \
 		if [ "$$os" = "windows" ]; then \
 			(cd "$$stage" && zip -q "../deploystackr_$(VERSION)_$${os}_$${arch}.zip" "$$bin"); \
 		else \
@@ -57,6 +57,7 @@ release-publish:
 		--platform linux/amd64,linux/arm64 \
 		--push \
 		$$cache_flags \
+		--build-arg "VERSION=$$ver" \
 		--label "org.opencontainers.image.source=https://github.com/$${GITHUB_REPOSITORY:-eliotstocker/deploystackr}" \
 		--label "org.opencontainers.image.version=$$ver" \
 		-t "ghcr.io/$(IMAGE_NAME):latest" \

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"deploystackr/pkg/auth"
+	"deploystackr/pkg/version"
 )
 
 // EnvironmentPermission represents per-environment deployment capability for the user.
@@ -37,6 +38,7 @@ type AuthProvidersResponse struct {
 	ConnectedProvider string       `json:"connected_provider"`
 	DevMode           bool         `json:"dev_mode"`
 	Personas          []DevPersona `json:"personas,omitempty"`
+	Version           string       `json:"version,omitempty"`
 }
 
 func isSafeReturnPath(p string) bool {
@@ -115,6 +117,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		ConnectedProvider: primary,
 		DevMode:           devMode,
 		Personas:          personas,
+		Version:           version.Version,
 	})
 }
 

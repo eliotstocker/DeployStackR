@@ -139,6 +139,7 @@ export type AuthProvidersResponse = {
     connected_provider?: string;
     dev_mode: boolean;
     personas?: DevPersona[];
+    version?: string;
 };
 
 export type VersionInfo = {

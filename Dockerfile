@@ -14,6 +14,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.22-alpine AS backend-builder
 ARG TARGETOS
 ARG TARGETARCH
+ARG VERSION=dev
 
 WORKDIR /app
 
@@ -25,7 +26,7 @@ COPY . .
 COPY --from=frontend-builder /app/web/dist ./web/dist
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/deploystackr ./cmd/server
+    go build -trimpath -ldflags="-s -w -X deploystackr/pkg/version.Version=${VERSION}" -o /out/deploystackr ./cmd/server
 
 # Stage 3: Runtime
 FROM alpine:3.20

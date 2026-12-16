@@ -19,6 +19,7 @@ import (
 	"deploystackr/pkg/git"
 	"deploystackr/pkg/indexer"
 	"deploystackr/pkg/store"
+	"deploystackr/pkg/version"
 	"deploystackr/web"
 )
 
@@ -50,7 +51,13 @@ func main() {
 	port := flag.Int("port", defaultPort, "HTTP server port")
 	scratchDir := flag.String("scratch", getEnv("SCRATCH_DIR", filepath.Join(os.TempDir(), "deploystackr")), "Directory for bare clones and promotion checkouts")
 	pollInterval := flag.Duration("poll-interval", getDurationEnv("POLL_INTERVAL", 30*time.Minute), "Interval for periodic GitOps polling and reconciliation (e.g. 30m, 1h, 0 to disable)")
+	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version.Version)
+		return
+	}
 
 	// Configure headless Git authentication for SSH and HTTPS
 	git.SetupGitAuth(*scratchDir)
@@ -163,7 +170,7 @@ func main() {
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		log.Printf("🚀 DeployStackr GitOps Engine listening on http://localhost:%d", *port)
+		log.Printf("DeployStackr (%s) listening on http://localhost:%d", version.Version, *port)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("HTTP server failure: %v", err)
 		}

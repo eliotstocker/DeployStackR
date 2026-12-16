@@ -16,6 +16,7 @@ import (
 	"deploystackr/pkg/mcp"
 	"deploystackr/pkg/provider"
 	"deploystackr/pkg/store"
+	"deploystackr/pkg/version"
 	"deploystackr/pkg/webhook"
 )
 
@@ -152,9 +153,10 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"version": version.Version,
+	})
 }
 
 func extendWriteDeadline(w http.ResponseWriter, d time.Duration) {
