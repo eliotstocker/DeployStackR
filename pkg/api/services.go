@@ -478,8 +478,14 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 	} else if len(versions) > 0 {
 		s.enricher.Enrich(r.Context(), versions, svcCfg, forceRefresh)
 		versions = provider.DeduplicateVersionsByDigest(versions)
-		if strings.TrimSpace(svcCfg.Context.Repo) == "" {
-			provider.PopulateOCICreatedTimes(r.Context(), svcCfg.Source, versions)
+		if svcCfg.Source.Type == "oci" {
+			target := versions
+			if strings.TrimSpace(svcCfg.Context.Repo) != "" && len(target) > 25 {
+				target = target[:25]
+			}
+			ociCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			provider.PopulateOCICreatedTimes(ociCtx, svcCfg.Source, target)
+			cancel()
 		}
 		verStrs := make([]string, 0, len(versions))
 		for _, v := range versions {
@@ -622,16 +628,28 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request, serviceName 
 
 	repoDir := s.indexer.GetRepoPath(repoURL)
 	if _, err := os.Stat(repoDir); os.IsNotExist(err) {
-		_ = git.CloneOrFetch(r.Context(), cloneURL, "", repoDir, true)
+		if err := git.CloneOrFetch(r.Context(), cloneURL, "", repoDir, true); err != nil {
+			writeJSON(w, http.StatusOK, &git.ChangelogDiff{
+				FromVersion: fromRef,
+				ToVersion:   toRef,
+				Commits:     []git.DiffEntry{},
+				Error:       fmt.Sprintf("failed to fetch context repository '%s': %v", repoURL, err),
+			})
+			return
+		}
 	}
 
 	diff, err := git.GetVersionDiff(r.Context(), repoDir, fromRef, toRef, svcCfg.Context.GetTagPrefix())
 	if err != nil || diff == nil {
+		errMsg := "unable to compute git diff from context repository"
+		if err != nil {
+			errMsg = err.Error()
+		}
 		diff = &git.ChangelogDiff{
 			FromVersion: fromRef,
 			ToVersion:   toRef,
 			Commits:     []git.DiffEntry{},
-			DiffStat:    "0 files changed",
+			Error:       errMsg,
 		}
 	}
 

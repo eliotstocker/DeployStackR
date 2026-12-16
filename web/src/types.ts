@@ -166,6 +166,7 @@ export type ChangelogDiff = {
     diff_stat?: string;
     raw_diff?: string;
     is_rollback?: boolean;
+    error?: string;
 };
 
 export type PromotionRequest = {
