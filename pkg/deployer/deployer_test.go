@@ -1,6 +1,10 @@
 package deployer
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -154,5 +158,84 @@ resource "aws_lambda_function" "api" {
 	}
 	if !strings.Contains(out, `default = "v1.4.0"`) {
 		t.Errorf("expected variable default updated to v1.4.0, got:\n%s", out)
+	}
+}
+
+func runGitCmd(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test User",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test Committer",
+		"GIT_COMMITTER_EMAIL=committer@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %s: %v", args, string(out), err)
+	}
+	return string(out)
+}
+
+func TestShallowCloneDirectAndBranchPush(t *testing.T) {
+	tmpDir := t.TempDir()
+	bareDir := filepath.Join(tmpDir, "remote.git")
+	seedDir := filepath.Join(tmpDir, "seed")
+
+	runGitCmd(t, tmpDir, "init", "--bare", "--initial-branch=main", bareDir)
+	runGitCmd(t, tmpDir, "clone", "file://"+bareDir, seedDir)
+	runGitCmd(t, seedDir, "checkout", "-B", "main")
+
+	if err := os.WriteFile(filepath.Join(seedDir, "values.yaml"), []byte("tag: v1.0.0\n"), 0644); err != nil {
+		t.Fatalf("write initial file: %v", err)
+	}
+	runGitCmd(t, seedDir, "add", "values.yaml")
+	runGitCmd(t, seedDir, "commit", "-m", "init v1.0.0")
+
+	if err := os.WriteFile(filepath.Join(seedDir, "values.yaml"), []byte("tag: v1.0.1\n"), 0644); err != nil {
+		t.Fatalf("write second commit: %v", err)
+	}
+	runGitCmd(t, seedDir, "add", "values.yaml")
+	runGitCmd(t, seedDir, "commit", "-m", "bump v1.0.1")
+	runGitCmd(t, seedDir, "push", "-u", "origin", "main")
+
+	repoURL := "file://" + bareDir
+	ctx := context.Background()
+
+	//direct push from depth-1 clone
+	directDir := filepath.Join(tmpDir, "direct-work")
+	if err := cloneWorkDir(ctx, repoURL, "main", directDir); err != nil {
+		t.Fatalf("cloneWorkDir direct failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(directDir, "values.yaml"), []byte("tag: v1.0.2\n"), 0644); err != nil {
+		t.Fatalf("write direct update: %v", err)
+	}
+	directSHA, err := commitAndPush(ctx, directDir, "main", "chore: bump to v1.0.2", "DeployStackr", "bot@deploystac.kr", false)
+	if err != nil {
+		t.Fatalf("commitAndPush direct failed: %v", err)
+	}
+	headSHA := strings.TrimSpace(runGitCmd(t, bareDir, "rev-parse", "refs/heads/main"))
+	if headSHA != directSHA {
+		t.Fatalf("expected bare main HEAD %s, got %s", directSHA, headSHA)
+	}
+
+	//new branch push from depth-1 clone (pull_request strategy)
+	prDir := filepath.Join(tmpDir, "pr-work")
+	if err := cloneWorkDir(ctx, repoURL, "main", prDir); err != nil {
+		t.Fatalf("cloneWorkDir pr failed: %v", err)
+	}
+	branch := "promote/app-v1.0.3-1"
+	runGitCmd(t, prDir, "checkout", "-b", branch)
+	if err := os.WriteFile(filepath.Join(prDir, "values.yaml"), []byte("tag: v1.0.3\n"), 0644); err != nil {
+		t.Fatalf("write pr update: %v", err)
+	}
+	prSHA, err := commitAndPush(ctx, prDir, branch, "chore: bump to v1.0.3", "DeployStackr", "bot@deploystac.kr", true)
+	if err != nil {
+		t.Fatalf("commitAndPush pr failed: %v", err)
+	}
+	branchSHA := strings.TrimSpace(runGitCmd(t, bareDir, "rev-parse", "refs/heads/"+branch))
+	if branchSHA != prSHA {
+		t.Fatalf("expected bare %s HEAD %s, got %s", branch, prSHA, branchSHA)
 	}
 }

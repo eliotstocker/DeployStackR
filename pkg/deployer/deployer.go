@@ -197,9 +197,12 @@ func (d *DirectCommitDeployer) Promote(ctx context.Context, req PromotionRequest
 	}
 
 	// Clone working copy
+	cloneStart := time.Now()
 	if err := cloneWorkDir(ctx, repoURL, d.envCfg.Branch, d.workDir); err != nil {
+		log.Printf("[deployer] clone failed for %s/%s after %s: %v", req.Service, req.Environment, time.Since(cloneStart).Round(time.Millisecond), err)
 		return nil, fmt.Errorf("prepare working repository: %w", err)
 	}
+	cloneDur := time.Since(cloneStart).Round(time.Millisecond)
 
 	targetFilePath := filepath.Join(d.workDir, d.envCfg.Target.File)
 	content, err := os.ReadFile(targetFilePath)
@@ -223,10 +226,14 @@ func (d *DirectCommitDeployer) Promote(ctx context.Context, req PromotionRequest
 	}
 
 	// Git commit
+	pushStart := time.Now()
 	sha, err := commitAndPush(ctx, d.workDir, d.envCfg.Branch, commitMsg, req.User, req.Email, false)
+	pushDur := time.Since(pushStart).Round(time.Millisecond)
 	if err != nil {
+		log.Printf("[deployer] push failed for %s/%s after %s (clone=%s): %v", req.Service, req.Environment, pushDur, cloneDur, err)
 		return nil, err
 	}
+	log.Printf("[deployer] promoted %s/%s to %s (direct, clone=%s, push=%s)", req.Service, req.Environment, req.TargetVersion, cloneDur, pushDur)
 
 	shortSHA := sha
 	if len(shortSHA) > 7 {
@@ -259,9 +266,12 @@ func (d *PullRequestDeployer) Promote(ctx context.Context, req PromotionRequest)
 		repoURL = d.cfg.GitOps.Repo
 	}
 
+	cloneStart := time.Now()
 	if err := cloneWorkDir(ctx, repoURL, d.envCfg.Branch, d.workDir); err != nil {
+		log.Printf("[deployer] clone failed for %s/%s after %s: %v", req.Service, req.Environment, time.Since(cloneStart).Round(time.Millisecond), err)
 		return nil, fmt.Errorf("prepare working repository: %w", err)
 	}
+	cloneDur := time.Since(cloneStart).Round(time.Millisecond)
 
 	targetBranch := fmt.Sprintf("promote/%s-%s-%d", req.Service, sanitizeBranch(req.TargetVersion), time.Now().Unix())
 
@@ -298,10 +308,14 @@ func (d *PullRequestDeployer) Promote(ctx context.Context, req PromotionRequest)
 		body = fmt.Sprintf("%s\n\n### Deployment Comment\n%s", body, strings.TrimSpace(req.Comment))
 	}
 
+	pushStart := time.Now()
 	sha, err := commitAndPush(ctx, d.workDir, targetBranch, commitMsg, req.User, req.Email, true)
+	pushDur := time.Since(pushStart).Round(time.Millisecond)
 	if err != nil {
+		log.Printf("[deployer] push failed for %s/%s after %s (clone=%s): %v", req.Service, req.Environment, pushDur, cloneDur, err)
 		return nil, err
 	}
+	log.Printf("[deployer] promoted %s/%s to %s (pull_request, clone=%s, push=%s)", req.Service, req.Environment, req.TargetVersion, cloneDur, pushDur)
 
 	// Call Forge API to create PR
 	prNum, prURL, err := createPullRequest(ctx, repoURL, targetBranch, d.envCfg.Branch, title, body, req.GitHubToken)
@@ -326,7 +340,7 @@ func (d *PullRequestDeployer) Promote(ctx context.Context, req PromotionRequest)
 
 func cloneWorkDir(ctx context.Context, repoURL, branch, workDir string) error {
 	_ = os.RemoveAll(workDir)
-	args := []string{"clone"}
+	args := []string{"clone", "--depth", "1", "--single-branch", "--no-tags"}
 	if branch != "" {
 		args = append(args, "--branch", branch)
 	}
