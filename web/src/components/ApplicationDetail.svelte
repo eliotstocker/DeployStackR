@@ -49,6 +49,7 @@
     let versions = $state<VersionInfo[]>([]);
     let historyMap = $state<Record<string, DeploymentEvent[]>>({});
     let loadingArtifacts = $state(true);
+    let versionsError = $state<string | null>(null);
     let releasePRs = $state<Record<string, number[]>>({});
 
     let liveClusterStatuses = $state<Record<string, ClusterStatus>>({});
@@ -207,6 +208,7 @@
     });
 
     function loadDetails(svcName: string) {
+        versionsError = null;
         const cached = getCachedVersions(svcName);
         if(cached) {
             versions = cached;
@@ -226,10 +228,15 @@
                 if(versRes.status === 'fulfilled') {
                     const fresh = Array.isArray(versRes.value) ? versRes.value : [];
                     versions = fresh;
+                    versionsError = null;
                     setCachedVersions(svcName, fresh);
                     releasePRs = {...extractLocalReleasePRs(fresh), ...releasePRs};
                 } else {
-                    console.error('Failed to fetch versions', versRes.reason);
+                    const reason = versRes.reason;
+                    versionsError = reason instanceof Error
+                        ? reason.message
+                        : String(reason || 'Failed to fetch upstream versions');
+                    console.error('Failed to fetch versions', reason);
                 }
                 if(histRes.status === 'fulfilled') {
                     historyMap = histRes.value || {};
@@ -620,10 +627,12 @@
         {historyMap}
         {releasePRs}
         {loadingArtifacts}
+        {versionsError}
         {liveClusterStatuses}
         {hoveredEnv}
         {canDeployAny}
         {onPromote}
+        onRetryVersions={loadDetails.bind(null, service.service)}
         onSelectChangelog={v => {
             selectedChangelog = v;
         }}

@@ -51,10 +51,12 @@
         historyMap: Record<string, DeploymentEvent[]>;
         releasePRs: Record<string, number[]>;
         loadingArtifacts: boolean;
+        versionsError?: string | null;
         liveClusterStatuses: Record<string, ClusterStatus>;
         hoveredEnv: string | null;
         canDeployAny: boolean;
         onPromote: (service: ServiceResponse, envName?: string, targetVersion?: string) => void;
+        onRetryVersions?: () => void;
         onSelectChangelog: (versionInfo: VersionInfo) => void;
     };
 
@@ -77,10 +79,12 @@
         historyMap,
         releasePRs,
         loadingArtifacts,
+        versionsError = null,
         liveClusterStatuses,
         hoveredEnv,
         canDeployAny,
         onPromote,
+        onRetryVersions,
         onSelectChangelog,
     }: Props = $props();
 
@@ -647,9 +651,45 @@
             <div class="spinner"></div>
             <span>Loading artifacts & history timeline...</span>
         </div>
+    {:else if versionsError && versions.length < 1}
+        <div class="versions-error-box" role="alert">
+            <div class="versions-error-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+            </div>
+            <div class="versions-error-content">
+                <div class="versions-error-title">Unable to load upstream versions</div>
+                <p class="versions-error-detail">{versionsError}</p>
+            </div>
+            {#if onRetryVersions}
+                <button type="button" class="retry-versions-btn" onclick={onRetryVersions}>
+                    Retry
+                </button>
+            {/if}
+        </div>
     {:else if versions.length < 1}
         <div class="empty-box">No artifacts found for this service.</div>
     {:else}
+        {#if versionsError}
+            <div class="versions-stale-banner" role="alert">
+                <div class="versions-stale-msg">
+                    <svg class="versions-stale-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+                        <line x1="12" y1="9" x2="12" y2="13"></line>
+                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                    </svg>
+                    <span>Showing cached versions (refresh failed: {versionsError})</span>
+                </div>
+                {#if onRetryVersions}
+                    <button type="button" class="retry-versions-btn retry-versions-btn--inline" onclick={onRetryVersions}>
+                        Retry
+                    </button>
+                {/if}
+            </div>
+        {/if}
         <div
             class="table-responsive-wrapper"
             bind:this={tableWrapperEl}
@@ -2737,6 +2777,134 @@
         padding: 3rem 1rem;
         color: var(--text-muted);
         font-size: 0.9rem;
+    }
+
+    .versions-error-box {
+        margin: 1rem 1.25rem;
+        padding: 1.5rem 1.25rem;
+        border-radius: var(--radius-md);
+        background: rgba(239, 68, 68, 0.08);
+        border: 1px solid rgba(220, 38, 38, 0.25);
+        color: #991b1b;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 0.65rem;
+    }
+
+    .versions-error-icon {
+        color: #b91c1c;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .versions-error-content {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        max-width: 56ch;
+    }
+
+    .versions-error-title {
+        font-size: 0.95rem;
+        font-weight: 700;
+        color: #991b1b;
+    }
+
+    .versions-error-detail {
+        font-size: 0.82rem;
+        color: #7f1d1d;
+        line-height: 1.45;
+        word-break: break-word;
+    }
+
+    .versions-stale-banner {
+        margin: 0.75rem 1.25rem 0;
+        padding: 0.55rem 0.85rem;
+        border-radius: var(--radius-md);
+        background: rgba(239, 68, 68, 0.08);
+        border: 1px solid rgba(220, 38, 38, 0.25);
+        color: #991b1b;
+        font-size: 0.8rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+    }
+
+    .versions-stale-msg {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+        word-break: break-word;
+    }
+
+    .versions-stale-icon {
+        flex-shrink: 0;
+        color: #b91c1c;
+    }
+
+    .retry-versions-btn {
+        min-block-size: 32px;
+        padding: 0.35rem 0.85rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid rgba(220, 38, 38, 0.4);
+        background: rgba(255, 255, 255, 0.85);
+        color: #991b1b;
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .retry-versions-btn:hover {
+        background: #ffffff;
+        border-color: rgba(185, 28, 28, 0.65);
+    }
+
+    .retry-versions-btn:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+    }
+
+    .retry-versions-btn--inline {
+        padding: 0.25rem 0.7rem;
+        font-size: 0.75rem;
+    }
+
+    :global(html.dark) .versions-error-box,
+    :global(html.dark) .versions-stale-banner {
+        background: rgba(239, 68, 68, 0.14);
+        border-color: rgba(248, 113, 113, 0.35);
+        color: #fecaca;
+    }
+
+    :global(html.dark) .versions-error-icon,
+    :global(html.dark) .versions-stale-icon {
+        color: #f87171;
+    }
+
+    :global(html.dark) .versions-error-title {
+        color: #fecaca;
+    }
+
+    :global(html.dark) .versions-error-detail {
+        color: #fee2e2;
+    }
+
+    :global(html.dark) .retry-versions-btn {
+        background: rgba(127, 29, 29, 0.45);
+        border-color: rgba(248, 113, 113, 0.45);
+        color: #fecaca;
+    }
+
+    :global(html.dark) .retry-versions-btn:hover {
+        background: rgba(153, 27, 27, 0.65);
+        border-color: rgba(252, 165, 165, 0.7);
     }
 
     .spinner {

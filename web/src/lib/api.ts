@@ -35,7 +35,12 @@ export const API_BASE: string =
 function request<T>(path: string, errorMsg: string, init?: RequestInit): Promise<T> {
     return fetch(`${API_BASE}${path}`, {credentials: 'include', ...init}).then(res => {
         if(!res.ok) {
-            throw new Error(`${errorMsg}: ${res.statusText}`);
+            return res.json()
+                .catch(() => null)
+                .then(data => {
+                    const detail = data && typeof data.error === 'string' && data.error.trim();
+                    throw new Error(detail ? `${errorMsg}: ${detail}` : `${errorMsg}: ${res.statusText}`);
+                });
         }
         return res.json() as Promise<T>;
     });

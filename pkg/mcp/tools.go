@@ -459,6 +459,7 @@ type queueServiceView struct {
 	DisplayName   string                  `json:"display_name,omitempty"`
 	ContextRepo   string                  `json:"context_repo,omitempty"`
 	LatestVersion string                  `json:"latest_version,omitempty"`
+	UpstreamError string                  `json:"upstream_error,omitempty"`
 	Environments  map[string]queueEnvView `json:"environments"`
 }
 
@@ -498,10 +499,14 @@ func (s *Server) handleGetDeployQueue(ctx context.Context, raw json.RawMessage) 
 	outServices := make([]queueServiceView, 0, len(matches))
 
 	for _, svc := range matches {
-		versions := s.fetchServiceVersions(ctx, svc.Name, svc.Config)
+		versions, fetchErr := s.fetchServiceVersions(ctx, svc.Name, svc.Config)
 		latestVer := ""
 		if len(versions) > 0 {
 			latestVer = versions[0].Version
+		}
+		upstreamErr := ""
+		if fetchErr != nil {
+			upstreamErr = fetchErr.Error()
 		}
 
 		orderedEnvs := config.OrderedEnvironments(svc.Config, globalPriority)
@@ -587,6 +592,7 @@ func (s *Server) handleGetDeployQueue(ctx context.Context, raw json.RawMessage) 
 			DisplayName:   svc.Config.DisplayName,
 			ContextRepo:   svc.Config.Context.Repo,
 			LatestVersion: latestVer,
+			UpstreamError: upstreamErr,
 			Environments:  envViews,
 		})
 	}
@@ -762,8 +768,11 @@ func (s *Server) handleGetVersionDiff(ctx context.Context, raw json.RawMessage) 
 
 	toRef := strings.TrimSpace(args.ToVersion)
 	if toRef == "" || strings.EqualFold(toRef, "latest") {
-		versions := s.fetchServiceVersions(ctx, svcName, svcCfg)
+		versions, fetchErr := s.fetchServiceVersions(ctx, svcName, svcCfg)
 		if len(versions) < 1 {
+			if fetchErr != nil {
+				return toolError(fmt.Sprintf("no candidate versions found for service '%s': %v", svcName, fetchErr))
+			}
 			return toolError(fmt.Sprintf("no candidate versions found for service '%s'", svcName))
 		}
 		toRef = versions[0].Version
@@ -890,8 +899,11 @@ func (s *Server) handlePromote(ctx context.Context, raw json.RawMessage) CallToo
 	}
 
 	if strings.EqualFold(targetVersion, "latest") {
-		versions := s.fetchServiceVersions(ctx, svcName, svcCfg)
+		versions, fetchErr := s.fetchServiceVersions(ctx, svcName, svcCfg)
 		if len(versions) < 1 {
+			if fetchErr != nil {
+				return toolError(fmt.Sprintf("unable to resolve 'latest' version for service '%s': %v", svcName, fetchErr))
+			}
 			return toolError(fmt.Sprintf("unable to resolve 'latest' version for service '%s': no candidate versions found", svcName))
 		}
 		targetVersion = versions[0].Version
@@ -1063,26 +1075,30 @@ func (s *Server) computeTopEnvSummary(svcName string, orderedEnvs []string, envV
 	}
 }
 
-func (s *Server) fetchServiceVersions(ctx context.Context, svcName string, svcCfg *config.ServiceConfig) []provider.VersionInfo {
+func (s *Server) fetchServiceVersions(ctx context.Context, svcName string, svcCfg *config.ServiceConfig) ([]provider.VersionInfo, error) {
 	if svcCfg == nil {
-		return nil
+		return nil, nil
 	}
 
+	var fetchErr error
 	if strings.TrimSpace(svcCfg.Source.Repository) != "" {
 		prov := provider.NewProvider(svcCfg.Source)
 		versions, err := prov.GetVersions(ctx)
-		if err == nil && len(versions) > 0 {
-			s.enricher.Enrich(ctx, versions, svcCfg)
-			versions = provider.DeduplicateVersionsByDigest(versions)
-			if s.deps.Store != nil {
-				verStrs := make([]string, 0, len(versions))
-				for _, v := range versions {
-					verStrs = append(verStrs, v.Version)
+		if err == nil {
+			if len(versions) > 0 {
+				s.enricher.Enrich(ctx, versions, svcCfg)
+				versions = provider.DeduplicateVersionsByDigest(versions)
+				if s.deps.Store != nil {
+					verStrs := make([]string, 0, len(versions))
+					for _, v := range versions {
+						verStrs = append(verStrs, v.Version)
+					}
+					s.deps.Store.SetVersions(svcName, verStrs)
 				}
-				s.deps.Store.SetVersions(svcName, verStrs)
 			}
-			return versions
+			return versions, nil
 		}
+		fetchErr = err
 	}
 
 	if s.deps.Store != nil {
@@ -1092,11 +1108,11 @@ func (s *Server) fetchServiceVersions(ctx context.Context, svcName string, svcCf
 			for _, v := range cached {
 				out = append(out, provider.VersionInfo{Version: v})
 			}
-			return out
+			return out, fetchErr
 		}
 	}
 
-	return nil
+	return nil, fetchErr
 }
 
 func (s *Server) reconciledPendingPR(ctx context.Context, svcName, envName string, envCfg *config.EnvironmentConfig, activeEvt *store.DeploymentEvent) *store.PendingPR {

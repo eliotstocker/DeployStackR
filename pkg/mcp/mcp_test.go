@@ -1371,3 +1371,61 @@ func callToolHTTP(t *testing.T, srv *Server, token string, name string, args map
 	}
 	return rpcResp.Result
 }
+
+func TestGetDeployQueue_UpstreamErrorSurfaced(t *testing.T) {
+	regServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer regServer.Close()
+
+	cfg := &config.Config{
+		Version:             "1",
+		EnvironmentPriority: []string{"production"},
+		Services: map[string]*config.ServiceConfig{
+			"private-svc": {
+				DisplayName: "Private Service",
+				Source: config.SourceConfig{
+					Type:       "oci",
+					Repository: regServer.URL[len("http://"):] + "/org/private-svc",
+				},
+				Environments: map[string]*config.EnvironmentConfig{
+					"production": {Branch: "main"},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore()
+	memStore.SetEvents("private-svc", "production", []store.DeploymentEvent{
+		{Service: "private-svc", Environment: "production", Version: "v0.1.0", IsActive: true},
+	})
+
+	srv := NewServer(Deps{Config: cfg, Store: memStore})
+	res := callToolHTTP(t, srv, "", "get_deploy_queue", map[string]interface{}{
+		"service": "private-svc",
+	})
+	if res.IsError {
+		t.Fatalf("get_deploy_queue returned tool error: %s", res.Content[0].Text)
+	}
+
+	var out struct {
+		Services []queueServiceView `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+		t.Fatalf("decode get_deploy_queue: %v", err)
+	}
+	if len(out.Services) != 1 {
+		t.Fatalf("expected 1 service, got %d", len(out.Services))
+	}
+	svc := out.Services[0]
+	if svc.LatestVersion != "" {
+		t.Fatalf("expected empty latest_version on upstream error, got %q", svc.LatestVersion)
+	}
+	if !strings.Contains(svc.UpstreamError, "401") {
+		t.Fatalf("expected upstream_error containing 401, got %q", svc.UpstreamError)
+	}
+	envQ := svc.Environments["production"]
+	if len(envQ.QueuedVersions) != 0 || envQ.VersionsBehind != 0 {
+		t.Fatalf("expected no queued mock versions on upstream error, got %+v", envQ)
+	}
+}
