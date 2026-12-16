@@ -12,16 +12,23 @@
         typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp'
     );
 
+    let authMode = $state<'oauth' | 'pat'>('oauth');
+
     let clientConfig = $derived(
         JSON.stringify(
             {
                 mcpServers: {
-                    deploystackr: {
-                        url: mcpUrl,
-                        headers: {
-                            Authorization: 'Bearer YOUR_GITHUB_TOKEN',
-                        },
-                    },
+                    deploystackr:
+                        provider === 'github' && authMode === 'pat'
+                            ? {
+                                  url: mcpUrl,
+                                  headers: {
+                                      Authorization: 'Bearer YOUR_GITHUB_TOKEN',
+                                  },
+                              }
+                            : {
+                                  url: mcpUrl,
+                              },
                 },
             },
             null,
@@ -98,17 +105,70 @@
       </div>
 
       <div class="mcp-field">
-        <div class="mcp-field__label">Authentication</div>
+        <div class="mcp-field__header">
+          <span class="mcp-field__label">Authentication</span>
+          {#if provider === 'github'}
+            <div class="mcp-auth-tabs" role="tablist" aria-label="Authentication mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'oauth'}
+                class="mcp-auth-tab"
+                class:active={authMode === 'oauth'}
+                onclick={() => (authMode = 'oauth')}
+              >
+                OAuth 2.1 (Auto-login)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'pat'}
+                class="mcp-auth-tab"
+                class:active={authMode === 'pat'}
+                onclick={() => (authMode = 'pat')}
+              >
+                GitHub PAT
+              </button>
+            </div>
+          {/if}
+        </div>
         <div class="mcp-auth-box">
-          <p>
-            Pass a GitHub Personal Access Token in the <code>Authorization: Bearer &lt;GITHUB_TOKEN&gt;</code> header (or <code>X-GitHub-Token</code>).
-          </p>
-          <p class="mcp-auth-note">
-            DeployStackr resolves your GitHub user, teams, and repository permissions from the token to enforce RBAC and attribute every promotion commit and PR to you.
-          </p>
-          {#if provider === 'dev'}
-            <p class="mcp-auth-dev">
-              Dev auth is currently active on this instance; production deployments require a valid GitHub token.
+          {#if provider === 'google'}
+            <p>
+              Uses <strong>OAuth 2.1 (CIMD)</strong> auto-login with your Google account. Leave headers empty; your MCP client will open a browser window to sign in via Google and approve access.
+            </p>
+            <p class="mcp-auth-note">
+              DeployStackr enforces your configured <code>google_groups</code> RBAC and attributes every promotion commit and PR to your Google name and email.
+            </p>
+          {:else if provider === 'github'}
+            {#if authMode === 'oauth'}
+              <p>
+                Uses <strong>OAuth 2.1 (CIMD)</strong> auto-login with your GitHub account. Leave headers empty; your MCP client will open a browser window to sign in via GitHub and approve access.
+              </p>
+              <p class="mcp-auth-note">
+                DeployStackr resolves your GitHub user, teams, and repository permissions to enforce RBAC and attribute every promotion commit and PR to you without pasting a PAT.
+              </p>
+            {:else}
+              <p>
+                Pass a GitHub Personal Access Token in the <code>Authorization: Bearer &lt;GITHUB_TOKEN&gt;</code> header (or <code>X-GitHub-Token</code>) for headless or non-OAuth clients.
+              </p>
+              <p class="mcp-auth-note">
+                DeployStackr resolves your GitHub user, teams, and repository permissions from the token to enforce RBAC and attribute every promotion commit and PR to you.
+              </p>
+            {/if}
+          {:else if provider === 'header'}
+            <p>
+              Authenticated by your upstream Auth Proxy via the <code>X-Forwarded-User</code> header.
+            </p>
+            <p class="mcp-auth-note">
+              Ensure requests to <code>/mcp</code> pass through the same authenticating proxy, and attribute promotion commits and PRs to your forwarded username.
+            </p>
+          {:else}
+            <p>
+              Dev auth is currently active on this instance. In production, configure GitHub or Google OAuth to enable OAuth 2.1 auto-login for MCP clients.
+            </p>
+            <p class="mcp-auth-note">
+              You can also test OAuth 2.1 locally by setting <code>MCP_OAUTH_ENABLED=true</code>, or pass a GitHub PAT when GitHub auth is enabled.
             </p>
           {/if}
         </div>
@@ -345,13 +405,44 @@
     color: #94a3b8;
   }
 
-  .mcp-auth-dev {
-    font-size: 0.75rem;
-    color: #b45309;
+  .mcp-auth-tabs {
+    display: inline-flex;
+    gap: 0.25rem;
+    padding: 0.15rem;
+    border-radius: 8px;
+    background: #f1f5f9;
+    border: 1px solid rgba(0, 0, 0, 0.08);
   }
 
-  :global(html.dark) .mcp-auth-dev {
-    color: #fbbf24;
+  :global(html.dark) .mcp-auth-tabs {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .mcp-auth-tab {
+    padding: 0.25rem 0.55rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #64748b;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  :global(html.dark) .mcp-auth-tab {
+    color: #94a3b8;
+  }
+
+  .mcp-auth-tab.active {
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  :global(html.dark) .mcp-auth-tab.active {
+    background: rgba(59, 130, 246, 0.22);
+    color: #f8fafc;
   }
 
   .mcp-code-block {

@@ -49,6 +49,8 @@ type AuthManager struct {
 	mu              sync.RWMutex
 	providers       map[string]Provider
 	primaryProvider string
+	mcpOAuth        *bool
+	oauth           *OAuthStore
 	sessions        map[string]*Session
 	tokenCache      map[string]tokenCacheEntry
 	secretKey       []byte
@@ -69,9 +71,14 @@ func NewAuthManager(cfg *config.AuthConfig) *AuthManager {
 
 	am := &AuthManager{
 		providers:  make(map[string]Provider),
+		oauth:      newOAuthStore(),
 		sessions:   make(map[string]*Session),
 		tokenCache: make(map[string]tokenCacheEntry),
 		secretKey:  secret,
+	}
+	if cfg != nil && cfg.MCPOAuth != nil {
+		v := *cfg.MCPOAuth
+		am.mcpOAuth = &v
 	}
 
 	selected := ""
@@ -130,6 +137,19 @@ func (am *AuthManager) PrimaryProvider() string {
 	am.mu.RLock()
 	defer am.mu.RUnlock()
 	return am.primaryProvider
+}
+
+func (am *AuthManager) MCPOAuthEnabled() bool {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+	if am.mcpOAuth != nil {
+		return *am.mcpOAuth
+	}
+	return am.primaryProvider == "github" || am.primaryProvider == "google"
+}
+
+func (am *AuthManager) OAuth() *OAuthStore {
+	return am.oauth
 }
 
 func (am *AuthManager) RegisterProvider(p Provider) {
@@ -251,18 +271,27 @@ func (am *AuthManager) GetUserFromSession(r *http.Request) *User {
 func (am *AuthManager) GetUserFromDeploymentRequest(r *http.Request) *User {
 	token := ExtractTokenFromHeader(r)
 	if token != "" {
-		now := time.Now()
-		am.mu.RLock()
-		if entry, ok := am.tokenCache[token]; ok && now.Before(entry.expiresAt) {
-			am.mu.RUnlock()
-			return entry.user
-		}
-		am.mu.RUnlock()
-
-		u, err := FetchGitHubUser(r.Context(), token)
-		if err == nil && u != nil {
-			am.CacheUserToken(token, u, 5*time.Minute)
+		if u := am.oauth.ResolveAccessToken(token); u != nil {
 			return u
+		}
+		if strings.HasPrefix(token, OAuthAccessTokenPrefix) {
+			return nil
+		}
+
+		if am.PrimaryProvider() != "google" {
+			now := time.Now()
+			am.mu.RLock()
+			if entry, ok := am.tokenCache[token]; ok && now.Before(entry.expiresAt) {
+				am.mu.RUnlock()
+				return entry.user
+			}
+			am.mu.RUnlock()
+
+			u, err := FetchGitHubUser(r.Context(), token)
+			if err == nil && u != nil {
+				am.CacheUserToken(token, u, 5*time.Minute)
+				return u
+			}
 		}
 	}
 

@@ -30,7 +30,7 @@ The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. 
 * **Deployment Status Dots:** Colored dots show active environments, pulsing rings show open promotion PRs, and grey dots let you inspect previous release lifespans.
 * **1-Click Rollbacks:** Review the last 5 versions on any environment and revert with one click.
 * **Embeddable Widget:** Drop a compact promotion switch into Backstage, Notion, Confluence, or internal dashboards via `/embed/<service>`.
-* **Built-in MCP Server:** Streamable HTTP at `/mcp` (or `/api/mcp`) so AI agents can inspect promotion state and trigger promotions using your GitHub token RBAC.
+* **Built-in MCP Server:** Streamable HTTP at `/mcp` (or `/api/mcp`) with OAuth 2.1 (CIMD) auto-login for GitHub and Google auth—or optional GitHub PAT—so AI agents can inspect promotion state and trigger promotions under your RBAC.
 * **Single Self-Contained Binary:** Go binary with an embedded Svelte 5 UI. Zero Redis, zero database, zero runtime dependencies.
 
 ---
@@ -141,18 +141,19 @@ services:
 
 ### 3. Optional: Connect an AI Agent (MCP)
 
+When GitHub or Google OAuth is configured, MCP clients that support OAuth 2.1 with Client ID Metadata Documents (CIMD) automatically open your browser to sign in with your configured provider:
+
 ```json
 {
   "mcpServers": {
     "deploystackr": {
-      "url": "https://your-deploystackr-host/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_GITHUB_TOKEN"
-      }
+      "url": "https://your-deploystackr-host/mcp"
     }
   }
 }
 ```
+
+When using **GitHub auth**, headless or non-OAuth clients can also authenticate with a GitHub Personal Access Token (`Authorization: Bearer YOUR_GITHUB_TOKEN` or `X-GitHub-Token`).
 
 ---
 

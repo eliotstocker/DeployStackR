@@ -98,6 +98,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GitHub-Token, X-Forwarded-User, Accept, Mcp-Session-Id, MCP-Protocol-Version")
+	w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id")
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
@@ -125,13 +126,19 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/webhooks/pr", s.handleWebhookPR)
 	s.mux.HandleFunc("/api/webhooks", s.handleWebhooksList)
 	s.mux.HandleFunc("/api/webhook", s.handleWebhook)
+	s.mux.HandleFunc("/.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
+	s.mux.HandleFunc("/.well-known/oauth-protected-resource/", s.handleOAuthProtectedResource)
+	s.mux.HandleFunc("/.well-known/oauth-authorization-server", s.handleOAuthAuthorizationServer)
+	s.mux.HandleFunc("/oauth/authorize", s.handleOAuthAuthorize)
+	s.mux.HandleFunc("/oauth/token", s.handleOAuthToken)
+
 	s.mux.Handle("/mcp", s.mcpServer)
 	s.mux.Handle("/api/mcp", s.mcpServer)
 
 	if s.distFS != nil {
 		fileServer := http.FileServer(http.FS(s.distFS))
 		s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
+			if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") || strings.HasPrefix(r.URL.Path, "/.well-known/") || strings.HasPrefix(r.URL.Path, "/oauth/") {
 				http.NotFound(w, r)
 				return
 			}

@@ -57,20 +57,19 @@ Place a `.deploystackr.yaml` in your GitOps repo root. DeployStackr auto-discove
 
 ## Built-in MCP Server {#mcp}
 
-Let AI agents inspect GitOps promotion state and trigger version promotions directly from your IDE or CLI using Streamable HTTP at `/mcp` (or `/api/mcp`). Authenticate requests with a GitHub token (`Authorization: Bearer <GITHUB_TOKEN>` or `X-GitHub-Token`) so DeployStackr enforces your repository RBAC and attributes every commit and PR to you.
+Let AI agents inspect GitOps promotion state and trigger version promotions directly from your IDE or CLI using Streamable HTTP at `/mcp` (or `/api/mcp`). When GitHub or Google OAuth is configured, DeployStackr acts as an OAuth 2.1 (CIMD) server so compatible MCP clients automatically open a browser sign-in with your configured provider, enforcing your RBAC (`github_teams` / `google_groups`) and attributing every commit and PR to you.
 
 ```json
 {
   "mcpServers": {
     "deploystackr": {
-      "url": "https://your-deploystackr-host/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_GITHUB_TOKEN"
-      }
+      "url": "https://your-deploystackr-host/mcp"
     }
   }
 }
 ```
+
+Using **GitHub auth** with a headless or non-OAuth client? You can still pass a GitHub Personal Access Token via `"headers": { "Authorization": "Bearer YOUR_GITHUB_TOKEN" }` (or `X-GitHub-Token`).
 
 - **`list_services`**: Discover configured services, context repositories, environments, and promotion permissions.
 - **`get_deployed`**: Inspect active GitOps-declared versions, pending promotion PRs, and live cluster rollout status by `service` or `context_repo`.

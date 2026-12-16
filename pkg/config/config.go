@@ -55,6 +55,7 @@ type WebhookConfig struct {
 type AuthConfig struct {
 	Provider string               `yaml:"provider,omitempty" json:"provider,omitempty"` // "github", "google", or "dev"
 	DevMode  bool                 `yaml:"dev_mode,omitempty" json:"dev_mode,omitempty"`
+	MCPOAuth *bool                `yaml:"mcp_oauth,omitempty" json:"mcp_oauth,omitempty"`
 	GitHub   *OAuthProviderConfig `yaml:"github,omitempty" json:"github,omitempty"`
 	Google   *OAuthProviderConfig `yaml:"google,omitempty" json:"google,omitempty"`
 }
@@ -540,6 +541,14 @@ func (cfg *Config) ApplyEnvOverrides() {
 
 	if os.Getenv("AUTH_DEV_MODE") == "true" || os.Getenv("DEV_MODE") == "true" {
 		cfg.Auth.DevMode = true
+	}
+
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("MCP_OAUTH_ENABLED"))); v == "true" {
+		enabled := true
+		cfg.Auth.MCPOAuth = &enabled
+	} else if v == "false" {
+		disabled := false
+		cfg.Auth.MCPOAuth = &disabled
 	}
 
 	if cfg.Cluster != nil {
