@@ -1,3 +1,10 @@
+## [1.8.1](https://github.com/eliotstocker/deploystackr/compare/v1.8.0...v1.8.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **release:** retry helm push on GHCR tag race ([505cc1d](https://github.com/eliotstocker/deploystackr/commit/505cc1d7b500d59d783c65f63857f3bde7d66d69))
+
 # [1.8.0](https://github.com/eliotstocker/deploystackr/compare/v1.7.0...v1.8.0) (2026-12-16)
 
 
