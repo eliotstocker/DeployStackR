@@ -1,3 +1,10 @@
+## [1.8.3](https://github.com/eliotstocker/DeployStackR/compare/v1.8.2...v1.8.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **provider:** show errors instead of mock fallback versions ([#8](https://github.com/eliotstocker/DeployStackR/issues/8)) ([2a7901e](https://github.com/eliotstocker/DeployStackR/commit/2a7901ec24abcd9177d007d53b66dc5d2c8b227a))
+
 ## [1.8.2](https://github.com/eliotstocker/deploystackr/compare/v1.8.1...v1.8.2) (2026-12-16)
 
 
