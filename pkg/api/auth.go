@@ -228,12 +228,6 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   -1,
 		})
-	} else if ref := r.Header.Get("Referer"); ref != "" {
-		if u, err := url.Parse(ref); err == nil && u.Host != "" {
-			returnURL = fmt.Sprintf("%s://%s/", u.Scheme, u.Host)
-		}
-	} else if fwdHost := r.Header.Get("X-Forwarded-Host"); fwdHost != "" {
-		returnURL = fmt.Sprintf("http://%s/", fwdHost)
 	}
 
 	http.Redirect(w, r, returnURL, http.StatusTemporaryRedirect)
@@ -257,18 +251,5 @@ func setSessionCookie(w http.ResponseWriter, value string, maxAge int) {
 }
 
 func (s *Server) getRedirectURI(r *http.Request, provName string) string {
-	proto := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		proto = "https"
-	}
-	host := r.Host
-	if ref := r.Header.Get("Referer"); ref != "" {
-		if u, err := url.Parse(ref); err == nil && u.Host != "" {
-			host = u.Host
-			proto = u.Scheme
-		}
-	} else if fwdHost := r.Header.Get("X-Forwarded-Host"); fwdHost != "" {
-		host = fwdHost
-	}
-	return fmt.Sprintf("%s://%s/api/auth/callback/%s", proto, host, provName)
+	return fmt.Sprintf("%s/api/auth/callback/%s", auth.RequestOrigin(r), provName)
 }

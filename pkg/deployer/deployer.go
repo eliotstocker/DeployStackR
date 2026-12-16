@@ -102,7 +102,7 @@ func (m *Manager) Promote(ctx context.Context, req PromotionRequest) (*Promotion
 		req.User = "DeployStackr"
 	}
 	if req.Email == "" {
-		req.Email = "bot@deploystackr.local"
+		req.Email = "bot@deploystac.kr"
 	}
 
 	svcCfg, ok := m.cfg.Services[req.Service]
@@ -356,7 +356,7 @@ func commitAndPush(ctx context.Context, workDir, branch, commitMsg, authorName, 
 		"GIT_AUTHOR_NAME="+authorName,
 		"GIT_AUTHOR_EMAIL="+authorEmail,
 		"GIT_COMMITTER_NAME=DeployStackr",
-		"GIT_COMMITTER_EMAIL=noreply@deploystackr.local",
+		"GIT_COMMITTER_EMAIL=bot@deploystac.kr",
 	)
 	if out, err := commitCmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit failed: %s: %w", string(out), err)
