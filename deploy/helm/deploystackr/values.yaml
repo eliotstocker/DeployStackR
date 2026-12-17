@@ -227,6 +227,19 @@ clusterStatus:
   createRbac: true
   namespaces: []
 
+plugins:
+  enabled: false
+  mountPath: /etc/deploystackr/plugins
+  fetcherImage: curlimages/curl:8.11.1
+  # Map of plugins keyed by id so DeployStackr can target $.plugins.installed.<id>.version
+  installed: {}
+  # Example:
+  # installed:
+  #   sbom:
+  #     version: "v1.0.0"
+  #     url: "https://github.com/org/deploystackr-plugin-sbom/releases/download/{{ .version }}/sbom.wasm"
+  #     sha256: ""
+
 persistence:
   # Optional PVC cache for bare Git clones (uses emptyDir and RollingUpdate when false)
   enabled: false

@@ -14,6 +14,7 @@ import (
 	"deploystackr/pkg/auth"
 	"deploystackr/pkg/cluster"
 	"deploystackr/pkg/config"
+	"deploystackr/pkg/ext"
 	"deploystackr/pkg/git"
 	"deploystackr/pkg/provider"
 	"deploystackr/pkg/store"
@@ -44,6 +45,7 @@ type ServiceResponse struct {
 	UserPermissions     map[string]EnvironmentPermission `json:"user_permissions"`
 	TopEnvStatus        *TopEnvStatus                    `json:"top_env_status,omitempty"`
 	LatestVersion       string                           `json:"latest_version,omitempty"`
+	Plugins             ext.PluginMap                    `json:"plugins,omitempty"`
 }
 
 func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +68,11 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 			recentEvts := s.store.GetEnvironmentHistory(svcName, envName)
 			if len(recentEvts) > 5 {
 				recentEvts = recentEvts[:5]
+			}
+			for i := range recentEvts {
+				if p := s.pluginMgr.AttachDeploymentPlugins(svcName, envName, recentEvts[i].CommitSHA); len(p) > 0 {
+					recentEvts[i].Plugins = p
+				}
 			}
 
 			repo := envCfg.Repo
@@ -107,6 +114,9 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			view.PendingPR = pendingPR
+			if ep := s.pluginMgr.AttachEnvironmentPlugins(svcName, envName); len(ep) > 0 {
+				view.Plugins = ep
+			}
 			envViews[envName] = view
 
 			if user != nil {
@@ -159,6 +169,7 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 			UserPermissions:     userPerms,
 			TopEnvStatus:        topStatus,
 			LatestVersion:       latestVer,
+			Plugins:             s.pluginMgr.AttachServicePlugins(svcName),
 		})
 	}
 
@@ -461,7 +472,8 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 		cached, ok := s.serviceVersionsCache[serviceName]
 		s.serviceVersionsMu.Unlock()
 		if ok && time.Now().Before(cached.fetchedAt.Add(versionsCacheTTL)) {
-			writeJSON(w, http.StatusOK, cached.versions)
+			out := s.attachAndTriggerVersionPlugins(r.Context(), serviceName, svcCfg, cached.versions)
+			writeJSON(w, http.StatusOK, out)
 			return
 		}
 	}
@@ -501,7 +513,27 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, serviceN
 	}
 	s.serviceVersionsMu.Unlock()
 
-	writeJSON(w, http.StatusOK, versions)
+	out := s.attachAndTriggerVersionPlugins(r.Context(), serviceName, svcCfg, versions)
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) attachAndTriggerVersionPlugins(ctx context.Context, serviceName string, svcCfg *config.ServiceConfig, versions []provider.VersionInfo) []provider.VersionInfo {
+	out := make([]provider.VersionInfo, len(versions))
+	copy(out, versions)
+	if s.pluginMgr == nil {
+		return out
+	}
+	for i := range out {
+		if p := s.pluginMgr.AttachVersionPlugins(serviceName, out[i].Version); len(p) > 0 {
+			out[i].Plugins = p
+		}
+	}
+	s.pluginMgr.TriggerVersionsEnrichment(ctx, serviceName, map[string]any{
+		"service": serviceName,
+		"source":  svcCfg.Source,
+		"context": svcCfg.Context,
+	}, out)
+	return out
 }
 
 func (s *Server) handleReleasePRs(w http.ResponseWriter, r *http.Request, serviceName string, svcCfg *config.ServiceConfig) {
@@ -586,6 +618,15 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request, serviceNa
 	if history == nil {
 		history = make(map[string][]store.DeploymentEvent)
 	}
+	if s.pluginMgr != nil {
+		for envName, evts := range history {
+			for i := range evts {
+				if p := s.pluginMgr.AttachDeploymentPlugins(serviceName, envName, evts[i].CommitSHA); len(p) > 0 {
+					evts[i].Plugins = p
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, history)
 }
 
@@ -651,6 +692,13 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request, serviceName 
 			Commits:     []git.DiffEntry{},
 			Error:       errMsg,
 		}
+	}
+
+	if s.pluginMgr != nil && diff != nil && diff.Error == "" {
+		if p := s.pluginMgr.AttachDiffPlugins(serviceName, diff.FromVersion, diff.ToVersion); len(p) > 0 {
+			diff.Plugins = p
+		}
+		s.pluginMgr.TriggerDiffEnrichment(r.Context(), serviceName, diff)
 	}
 
 	writeJSON(w, http.StatusOK, diff)

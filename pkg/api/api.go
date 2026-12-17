@@ -14,6 +14,7 @@ import (
 	"deploystackr/pkg/deployer"
 	"deploystackr/pkg/indexer"
 	"deploystackr/pkg/mcp"
+	"deploystackr/pkg/plugin"
 	"deploystackr/pkg/provider"
 	"deploystackr/pkg/store"
 	"deploystackr/pkg/version"
@@ -49,6 +50,7 @@ type Server struct {
 	mcpServer      *mcp.Server
 	mux            *http.ServeMux
 	enricher       *provider.ContextEnricher
+	pluginMgr      *plugin.Manager
 
 	releasePRsMu         sync.Mutex
 	releasePRsCache      map[string]cachedReleasePRs
@@ -57,8 +59,12 @@ type Server struct {
 }
 
 // NewServer initializes the API server with all subsystems.
-func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, dep *deployer.Manager, distFS fs.FS) *Server {
+func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, dep *deployer.Manager, distFS fs.FS, pluginMgr ...*plugin.Manager) *Server {
 	enricher := provider.NewContextEnricher()
+	var pm *plugin.Manager
+	if len(pluginMgr) > 0 {
+		pm = pluginMgr[0]
+	}
 	srv := &Server{
 		cfg:                  cfg,
 		store:                s,
@@ -70,6 +76,7 @@ func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, d
 		authMgr:              auth.NewAuthManager(cfg.Auth),
 		mux:                  http.NewServeMux(),
 		enricher:             enricher,
+		pluginMgr:            pm,
 		releasePRsCache:      make(map[string]cachedReleasePRs),
 		serviceVersionsCache: make(map[string]cachedVersionsEntry),
 	}
@@ -82,6 +89,7 @@ func NewServer(cfg *config.Config, s *store.MemoryStore, idx *indexer.Indexer, d
 		Auth:           srv.authMgr,
 		ClusterChecker: func() *cluster.Checker { return srv.clusterChecker },
 		Enricher:       enricher,
+		Plugins:        pm,
 	})
 	srv.routes()
 	return srv
@@ -120,6 +128,9 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("/api/services", s.handleServices)
 	s.mux.HandleFunc("/api/services/", s.handleServiceSubroutes)
+	s.mux.HandleFunc("/api/plugins", s.handlePluginsList)
+	s.mux.HandleFunc("/api/plugins/events", s.handlePluginEvents)
+	s.mux.HandleFunc("/api/plugins/", s.handlePluginSubroutes)
 	s.mux.HandleFunc("/badge/", s.handleBadge)
 	s.mux.HandleFunc("/api/promote", s.handlePromote)
 	s.mux.HandleFunc("/api/webhooks/release", s.handleWebhookRelease)

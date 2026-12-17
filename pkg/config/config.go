@@ -18,11 +18,62 @@ type Config struct {
 	GitOps              GitOpsConfig              `yaml:"gitops" json:"gitops"`
 	Auth                *AuthConfig               `yaml:"auth,omitempty" json:"auth,omitempty"`
 	Cluster             *ClusterConfig            `yaml:"cluster,omitempty" json:"cluster,omitempty"`
+	Plugins             *PluginsConfig            `yaml:"plugins,omitempty" json:"plugins,omitempty"`
 	EnvironmentPriority []string                  `yaml:"environment_priority,omitempty" json:"environment_priority,omitempty"`
 	Webhooks            []WebhookConfig           `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	Services            map[string]*ServiceConfig `yaml:"services" json:"services"`
 	ServiceOrder        []string                  `yaml:"-" json:"-"`
 	inRepoServices      map[string]bool
+}
+
+// PluginsConfig defines server-level plugin directory, resource defaults, and installed plugin grants.
+type PluginsConfig struct {
+	Dir       string                        `yaml:"dir,omitempty" json:"dir,omitempty"`
+	Defaults  *PluginDefaults               `yaml:"defaults,omitempty" json:"defaults,omitempty"`
+	Installed map[string]*PluginEntryConfig `yaml:"installed,omitempty" json:"installed,omitempty"`
+}
+
+// PluginDefaults defines host-wide resource limits applied across plugins.
+type PluginDefaults struct {
+	MaxMemoryMB    int `yaml:"max_memory_mb,omitempty" json:"max_memory_mb,omitempty"`
+	TimeoutSeconds int `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	MaxConcurrency int `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty"`
+}
+
+// PluginEntryConfig configures an installed plugin's enablement, capability grants, and settings.
+type PluginEntryConfig struct {
+	Enabled      *bool                   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Capabilities *PluginCapabilityGrants `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
+	Config       map[string]any          `yaml:"config,omitempty" json:"config,omitempty"`
+}
+
+// PluginCapabilityGrants specifies explicit host-granted capabilities for a plugin.
+type PluginCapabilityGrants struct {
+	GitRead      *PluginGitReadGrant      `yaml:"git_read,omitempty" json:"git_read,omitempty"`
+	UpstreamRead *PluginUpstreamReadGrant `yaml:"upstream_read,omitempty" json:"upstream_read,omitempty"`
+	HTTPEgress   *PluginHTTPEgressGrant   `yaml:"http_egress,omitempty" json:"http_egress,omitempty"`
+	MCPTools     *bool                    `yaml:"mcp_tools,omitempty" json:"mcp_tools,omitempty"`
+}
+
+type PluginGitReadGrant struct {
+	Repos        []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+	MaxFileBytes int      `yaml:"max_file_bytes,omitempty" json:"max_file_bytes,omitempty"`
+}
+
+type PluginUpstreamReadGrant struct {
+	OCIMetadata *bool `yaml:"oci_metadata,omitempty" json:"oci_metadata,omitempty"`
+	Releases    *bool `yaml:"releases,omitempty" json:"releases,omitempty"`
+}
+
+type PluginHTTPEgressGrant struct {
+	AllowedHosts      []string `yaml:"allowed_hosts,omitempty" json:"allowed_hosts,omitempty"`
+	MaxRequestsPerRun int      `yaml:"max_requests_per_run,omitempty" json:"max_requests_per_run,omitempty"`
+}
+
+// ServicePluginOverride configures non-privileged per-service plugin toggles and settings in .deploystackr.yaml.
+type ServicePluginOverride struct {
+	Enabled *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Config  map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
 }
 
 // ClusterConfig defines cluster status check settings.
@@ -82,15 +133,16 @@ type GitOpsConfig struct {
 
 // ServiceConfig defines upstream artifacts, context, and environment targets for a service.
 type ServiceConfig struct {
-	DisplayName         string                        `yaml:"display_name,omitempty" json:"display_name,omitempty"`
-	Icon                string                        `yaml:"icon,omitempty" json:"icon,omitempty"`
-	Source              SourceConfig                  `yaml:"source" json:"source"`
-	Context             ContextConfig                 `yaml:"context" json:"context"`
-	Permissions         *ServicePermissions           `yaml:"permissions,omitempty" json:"permissions,omitempty"`
-	EnvironmentPriority []string                      `yaml:"environment_priority,omitempty" json:"environment_priority,omitempty"`
-	Webhooks            []WebhookConfig               `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
-	StatusCheck         *StatusCheckConfig            `yaml:"status_check,omitempty" json:"status_check,omitempty"`
-	Environments        map[string]*EnvironmentConfig `yaml:"environments" json:"environments"`
+	DisplayName         string                            `yaml:"display_name,omitempty" json:"display_name,omitempty"`
+	Icon                string                            `yaml:"icon,omitempty" json:"icon,omitempty"`
+	Source              SourceConfig                      `yaml:"source" json:"source"`
+	Context             ContextConfig                     `yaml:"context" json:"context"`
+	Permissions         *ServicePermissions               `yaml:"permissions,omitempty" json:"permissions,omitempty"`
+	EnvironmentPriority []string                          `yaml:"environment_priority,omitempty" json:"environment_priority,omitempty"`
+	Webhooks            []WebhookConfig                   `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
+	StatusCheck         *StatusCheckConfig                `yaml:"status_check,omitempty" json:"status_check,omitempty"`
+	Plugins             map[string]*ServicePluginOverride `yaml:"plugins,omitempty" json:"plugins,omitempty"`
+	Environments        map[string]*EnvironmentConfig     `yaml:"environments" json:"environments"`
 }
 
 // SourceConfig configures discovery of upstream deployable artifacts.
@@ -571,5 +623,12 @@ func (cfg *Config) ApplyEnvOverrides() {
 			DefaultNamespace: "default",
 			KubeAPIServer:    os.Getenv("KUBERNETES_API_SERVER"),
 		}
+	}
+
+	if pluginsDir := strings.TrimSpace(os.Getenv("PLUGINS_DIR")); pluginsDir != "" {
+		if cfg.Plugins == nil {
+			cfg.Plugins = &PluginsConfig{}
+		}
+		cfg.Plugins.Dir = pluginsDir
 	}
 }

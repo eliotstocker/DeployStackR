@@ -253,7 +253,17 @@ ingress:
 # persistence:
 #   enabled: true
 #   size: 5Gi
+
+# Optional: fetch WebAssembly plugins at pod startup via initContainer
+# plugins:
+#   enabled: true
+#   installed:
+#     sbom:
+#       version: "v1.0.0"
+#       url: "https://github.com/org/deploystackr-plugin-sbom/releases/download/{{ .version }}/sbom.wasm"
 ```
+
+See the [WebAssembly Plugins guide](plugins.html) for capability grants and `.deploystackr.yaml` plugin overrides.
 
 Install or upgrade the release from GitHub Packages (GHCR):
 

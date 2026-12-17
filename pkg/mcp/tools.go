@@ -13,6 +13,7 @@ import (
 	"deploystackr/pkg/cluster"
 	"deploystackr/pkg/config"
 	"deploystackr/pkg/deployer"
+	"deploystackr/pkg/ext"
 	"deploystackr/pkg/git"
 	"deploystackr/pkg/provider"
 	"deploystackr/pkg/store"
@@ -32,12 +33,14 @@ type serviceCatalogEntry struct {
 	ContextRepo  string              `json:"context_repo,omitempty"`
 	Source       config.SourceConfig `json:"source"`
 	Environments []serviceEnvSummary `json:"environments"`
+	Plugins      ext.PluginMap       `json:"plugins,omitempty"`
 }
 
 func (s *Server) handleListServices(ctx context.Context, raw json.RawMessage) CallToolResult {
 	var args struct {
-		ContextRepo string `json:"context_repo"`
-		Query       string `json:"query"`
+		ContextRepo    string `json:"context_repo"`
+		Query          string `json:"query"`
+		IncludePlugins bool   `json:"include_plugins"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid arguments: " + err.Error())
@@ -83,13 +86,17 @@ func (s *Server) handleListServices(ctx context.Context, raw json.RawMessage) Ca
 			})
 		}
 
-		services = append(services, serviceCatalogEntry{
+		entry := serviceCatalogEntry{
 			Service:      svc.Name,
 			DisplayName:  svc.Config.DisplayName,
 			ContextRepo:  svc.Config.Context.Repo,
 			Source:       svc.Config.Source,
 			Environments: envs,
-		})
+		}
+		if args.IncludePlugins && s.deps.Plugins != nil {
+			entry.Plugins = s.deps.Plugins.AttachServicePlugins(svc.Name)
+		}
+		services = append(services, entry)
 	}
 
 	return toolJSON(map[string]any{
@@ -256,6 +263,7 @@ type deployedEnvView struct {
 	CanDeploy        bool                    `json:"can_deploy"`
 	PermissionReason string                  `json:"permission_reason,omitempty"`
 	RecentEvents     []store.DeploymentEvent `json:"recent_events,omitempty"`
+	Plugins          ext.PluginMap           `json:"plugins,omitempty"`
 }
 
 type topEnvSummary struct {
@@ -277,6 +285,7 @@ type deployedServiceView struct {
 	LatestVersion       string                     `json:"latest_version,omitempty"`
 	TopEnvStatus        *topEnvSummary             `json:"top_env_status,omitempty"`
 	Environments        map[string]deployedEnvView `json:"environments"`
+	Plugins             ext.PluginMap              `json:"plugins,omitempty"`
 }
 
 func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) CallToolResult {
@@ -286,6 +295,7 @@ func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) Cal
 		Environment          string `json:"environment"`
 		IncludeClusterStatus *bool  `json:"include_cluster_status"`
 		IncludeHistory       bool   `json:"include_history"`
+		IncludePlugins       bool   `json:"include_plugins"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid arguments: " + err.Error())
@@ -389,6 +399,9 @@ func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) Cal
 				}
 				view.ClusterStatus = s.resolveClusterStatus(ctx, svc.Name, envName, activeVer, svc.Config, envCfg)
 			}
+			if args.IncludePlugins && s.deps.Plugins != nil {
+				view.Plugins = s.deps.Plugins.AttachEnvironmentPlugins(svc.Name, envName)
+			}
 
 			allEnvViews[envName] = view
 			if envFilter == "" || strings.EqualFold(envName, envFilter) {
@@ -411,7 +424,7 @@ func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) Cal
 			latestVer = topStatus.LatestVersion
 		}
 
-		services = append(services, deployedServiceView{
+		item := deployedServiceView{
 			Service:             svc.Name,
 			DisplayName:         svc.Config.DisplayName,
 			ContextRepo:         svc.Config.Context.Repo,
@@ -421,7 +434,11 @@ func (s *Server) handleGetDeployed(ctx context.Context, raw json.RawMessage) Cal
 			LatestVersion:       latestVer,
 			TopEnvStatus:        topStatus,
 			Environments:        filteredEnvViews,
-		})
+		}
+		if args.IncludePlugins && s.deps.Plugins != nil {
+			item.Plugins = s.deps.Plugins.AttachServicePlugins(svc.Name)
+		}
+		services = append(services, item)
 	}
 
 	if envFilter != "" && len(services) < 1 {

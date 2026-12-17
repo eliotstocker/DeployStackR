@@ -5,22 +5,24 @@ import (
 	"time"
 
 	"deploystackr/pkg/cluster"
+	"deploystackr/pkg/ext"
 )
 
 // DeploymentEvent represents a single deployment lifecycle event recorded from Git history.
 type DeploymentEvent struct {
-	Service        string     `json:"service"`
-	Environment    string     `json:"environment"`
-	Version        string     `json:"version"`
-	CommitSHA      string     `json:"commit_sha"`
-	CommitMessage  string     `json:"commit_message"`
-	AuthorName     string     `json:"author_name"`
-	AuthorEmail    string     `json:"author_email"`
-	PRNumber       int        `json:"pr_number,omitempty"`
-	DeployedAt     time.Time  `json:"deployed_at"`
-	RetiredAt      *time.Time `json:"retired_at,omitempty"`
-	ActiveDuration string     `json:"active_duration,omitempty"` // Human-readable e.g. "2d 4h" or "active"
-	IsActive       bool       `json:"is_active"`
+	Service        string        `json:"service"`
+	Environment    string        `json:"environment"`
+	Version        string        `json:"version"`
+	CommitSHA      string        `json:"commit_sha"`
+	CommitMessage  string        `json:"commit_message"`
+	AuthorName     string        `json:"author_name"`
+	AuthorEmail    string        `json:"author_email"`
+	PRNumber       int           `json:"pr_number,omitempty"`
+	DeployedAt     time.Time     `json:"deployed_at"`
+	RetiredAt      *time.Time    `json:"retired_at,omitempty"`
+	ActiveDuration string        `json:"active_duration,omitempty"` // Human-readable e.g. "2d 4h" or "active"
+	IsActive       bool          `json:"is_active"`
+	Plugins        ext.PluginMap `json:"plugins,omitempty"`
 }
 
 // ServiceStatus represents the summary view for the service catalog.
@@ -69,6 +71,7 @@ type EnvironmentView struct {
 	RecentEvents   []DeploymentEvent `json:"recent_events,omitempty"`
 	PendingPR      *PendingPR        `json:"pending_pr,omitempty"`
 	ClusterStatus  *cluster.Status   `json:"cluster_status,omitempty"`
+	Plugins        ext.PluginMap     `json:"plugins,omitempty"`
 }
 
 // MemoryStore is the thread-safe in-memory cache for deployment events and active versions.

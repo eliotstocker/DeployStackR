@@ -6,6 +6,9 @@
         TargetMismatch,
     } from '../types';
     import UserAvatar from './UserAvatar.svelte';
+    import PluginCell from './plugins/PluginCell.svelte';
+    import PluginIcon from './plugins/PluginIcon.svelte';
+    import {pluginStore, entityKeyFor} from '../lib/plugins.svelte';
     import {
         getEnvBadgeClass,
         formatShortVersion as formatCleanVersion,
@@ -39,6 +42,8 @@
     }: Props = $props();
 
     let openEnvKebab = $state<string | null>(null);
+    let envBadgeSlots = $derived(pluginStore.getSlots('environment.card.badge'));
+    let envMenuSlots = $derived(pluginStore.getSlots('environment.card.menu'));
 
     const STATUS_MAP: Record<string, {key: EnvStatusState['key']; label: string; fallback: string}> = {
         ready: {key: 'ready', label: 'Ready', fallback: 'All replicas ready'},
@@ -120,6 +125,7 @@
         {#each sortedEnvs as [envName, envView]}
             {@const st = getEnvStatus(envName, envView)}
             {@const cs = getClusterStatus(envName, envView)}
+            {@const mergedEnvPlugins = pluginStore.mergePlugins('environment', entityKeyFor('environment', service.service, envName), envView.plugins)}
             <div
                 class="floating-pane env-card-pane {getEnvBadgeClass(envName)}"
                 class:is-hovered={hoveredEnv === envName}
@@ -207,6 +213,31 @@
                                         </svg>
                                         <span>Embed Widget</span>
                                     </button>
+                                    {#if envMenuSlots.length > 0}
+                                        <div class="kebab-divider"></div>
+                                        {#each envMenuSlots as {plugin, slot}}
+                                            <button
+                                                class="kebab-item"
+                                                type="button"
+                                                title={`Provided by ${plugin.name}`}
+                                                onclick={e => {
+                                                    e.stopPropagation();
+                                                    openEnvKebab = null;
+                                                    pluginStore.trigger(plugin, slot.on_click, {
+                                                        entityKind: 'environment',
+                                                        entityKey: entityKeyFor('environment', service.service, envName),
+                                                        service: service.service,
+                                                        environment: envName,
+                                                        version: envView.active_version,
+                                                        basePlugins: envView.plugins
+                                                    });
+                                                }}
+                                            >
+                                                <PluginIcon name={slot.icon} size={14}/>
+                                                <span>{slot.label || slot.title || plugin.name}</span>
+                                            </button>
+                                        {/each}
+                                    {/if}
                                 </div>
                             {/if}
                         </div>
@@ -290,6 +321,22 @@
                             </span>
                         {/if}
                     {/if}
+                    {#each envBadgeSlots as {plugin, slot}}
+                        <PluginCell
+                            {plugin}
+                            {slot}
+                            plugins={mergedEnvPlugins}
+                            contextVars={{service: service.service, environment: envName, version: envView.active_version}}
+                            ctx={{
+                                entityKind: 'environment',
+                                entityKey: entityKeyFor('environment', service.service, envName),
+                                service: service.service,
+                                environment: envName,
+                                version: envView.active_version,
+                                basePlugins: envView.plugins
+                            }}
+                        />
+                    {/each}
                 </div>
 
                 <div class="env-meta-details">
@@ -987,6 +1034,12 @@
 
     .kebab-item:hover svg {
         opacity: 1;
+    }
+
+    .kebab-divider {
+        height: 1px;
+        margin: 0.2rem 0.4rem;
+        background: rgba(148, 163, 184, 0.22);
     }
 
     @media (max-width: 860px) {

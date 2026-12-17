@@ -16,6 +16,10 @@
     import ServiceIcon from './ServiceIcon.svelte';
     import SourceIcon from './SourceIcon.svelte';
     import UserMenu from './UserMenu.svelte';
+    import PluginCell from './plugins/PluginCell.svelte';
+    import PluginIcon from './plugins/PluginIcon.svelte';
+    import PluginSectionList from './plugins/PluginSectionList.svelte';
+    import {pluginStore, entityKeyFor} from '../lib/plugins.svelte';
     import {sortEnvironments, getEnvBadgeClass} from '../lib/envPriority';
     import {
         formatShortPath,
@@ -72,6 +76,12 @@
         Object.keys(service.user_permissions || {}).length < 1
             || Object.values(service.user_permissions || {}).some(p => p.can_deploy)
     );
+
+    let mergedServicePlugins = $derived(
+        pluginStore.mergePlugins('service', entityKeyFor('service', service.service), service.plugins)
+    );
+    let headerActionSlots = $derived(pluginStore.getSlots('service.header.action'));
+    let metaPillSlots = $derived(pluginStore.getSlots('service.meta.pill'));
     let lastPolledService = '';
 
     function isEnvBusy(envView: {pending_pr?: unknown; cluster_status?: ClusterStatus}, live?: ClusterStatus): boolean {
@@ -466,6 +476,27 @@
             {#if user}
                 <UserMenu {user} {service} {onLogout}/>
             {/if}
+
+            {#each headerActionSlots as {plugin, slot}}
+                <div class="sync-git-tooltip-wrap">
+                    <button
+                        class="sync-icon-btn"
+                        type="button"
+                        aria-label={slot.label || plugin.name}
+                        onclick={() => pluginStore.trigger(plugin, slot.on_click, {
+                            entityKind: 'service',
+                            entityKey: entityKeyFor('service', service.service),
+                            service: service.service,
+                            basePlugins: service.plugins
+                        })}
+                    >
+                        <PluginIcon name={slot.icon} size={16}/>
+                    </button>
+                    <span class="custom-tooltip" role="tooltip">
+                        {slot.label || plugin.name} ({plugin.name})
+                    </span>
+                </div>
+            {/each}
         </div>
     </header>
 
@@ -479,6 +510,19 @@
             activeRollbackEnv = envName;
         }}
         onEmbed={openEmbedModal}
+    />
+
+    <PluginSectionList
+        slotName="service.section"
+        positionFilter="after_environments"
+        plugins={mergedServicePlugins}
+        contextVars={{service: service.service}}
+        ctx={{
+            entityKind: 'service',
+            entityKey: entityKeyFor('service', service.service),
+            service: service.service,
+            basePlugins: service.plugins
+        }}
     />
 
     <div class="repo-meta-strip">
@@ -618,6 +662,26 @@
                 </button>
             {/if}
         {/if}
+
+        {#each metaPillSlots as {plugin, slot}}
+            <span class="meta-pill" title={`Provided by ${plugin.name}`}>
+                {#if slot.label}
+                    <span class="meta-k">{slot.label}:</span>
+                {/if}
+                <PluginCell
+                    {plugin}
+                    {slot}
+                    plugins={mergedServicePlugins}
+                    contextVars={{service: service.service}}
+                    ctx={{
+                        entityKind: 'service',
+                        entityKey: entityKeyFor('service', service.service),
+                        service: service.service,
+                        basePlugins: service.plugins
+                    }}
+                />
+            </span>
+        {/each}
     </div>
 
     <ReleaseHistoryTable
@@ -635,6 +699,19 @@
         onRetryVersions={loadDetails.bind(null, service.service)}
         onSelectChangelog={v => {
             selectedChangelog = v;
+        }}
+    />
+
+    <PluginSectionList
+        slotName="service.section"
+        positionFilter="after_releases"
+        plugins={mergedServicePlugins}
+        contextVars={{service: service.service}}
+        ctx={{
+            entityKind: 'service',
+            entityKey: entityKeyFor('service', service.service),
+            service: service.service,
+            basePlugins: service.plugins
         }}
     />
 

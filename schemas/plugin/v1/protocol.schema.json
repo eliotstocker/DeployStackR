@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deploystac.kr/schemas/plugin/v1/protocol.schema.json",
+  "title": "DeployStackr Plugin ABI Protocol (deploystackr_v1)",
+  "type": "object",
+  "$defs": {
+    "ABIError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "GuestRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "handshake",
+            "manifest",
+            "init",
+            "enrich.service",
+            "enrich.versions",
+            "enrich.diff",
+            "action",
+            "teardown"
+          ]
+        },
+        "params": {}
+      }
+    },
+    "GuestResponse": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "result": {},
+        "error": { "$ref": "#/$defs/ABIError" }
+      }
+    },
+    "HostRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "log",
+            "event.emit",
+            "git.read_file",
+            "git.list_tree",
+            "upstream.meta",
+            "http.request",
+            "plugin.get_data",
+            "is_cancelled"
+          ]
+        },
+        "params": {}
+      }
+    },
+    "HostResponse": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "result": {},
+        "error": { "$ref": "#/$defs/ABIError" }
+      }
+    },
+    "EnrichServiceResult": {
+      "type": "object",
+      "properties": {
+        "service": { "description": "Plugin-owned data stored under ServiceResponse.plugins[id].data" },
+        "environments": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Per-environment data stored under EnvironmentView.plugins[id].data"
+        }
+      }
+    },
+    "EnrichVersionsResult": {
+      "type": "object",
+      "properties": {
+        "versions": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Map of version tag -> plugin data stored under VersionInfo.plugins[id].data"
+        }
+      }
+    },
+    "EnrichDiffResult": {
+      "type": "object",
+      "properties": {
+        "data": { "description": "Plugin data stored under ChangelogDiff.plugins[id].data" }
+      }
+    },
+    "ActionResult": {
+      "type": "object",
+      "properties": {
+        "result": {},
+        "enrichment": {
+          "type": "object",
+          "required": ["entity_kind", "entity_key", "data"],
+          "properties": {
+            "entity_kind": { "type": "string", "enum": ["service", "environment", "version", "deployment", "diff"] },
+            "entity_key": { "type": "string" },
+            "data": {}
+          }
+        }
+      }
+    },
+    "EventEnvelope": {
+      "type": "object",
+      "required": ["schema_version", "plugin_id", "seq", "timestamp", "kind"],
+      "properties": {
+        "schema_version": { "type": "string", "const": "1" },
+        "plugin_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "seq": { "type": "integer" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "target": {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "enum": ["service", "environment", "version", "deployment", "diff", "global"] },
+            "service": { "type": "string" },
+            "environment": { "type": "string" },
+            "version": { "type": "string" },
+            "key": { "type": "string" }
+          }
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["progress", "enrichment", "ui_patch", "diagnostic", "completed", "error", "plugins_reloaded"]
+        },
+        "payload": {}
+      }
+    }
+  }
+}

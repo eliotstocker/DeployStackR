@@ -4,6 +4,7 @@ go 1.22.0
 
 require (
 	github.com/hashicorp/hcl/v2 v2.22.0
+	github.com/tetratelabs/wazero v1.8.2
 	github.com/zclconf/go-cty v1.13.0
 	gopkg.in/yaml.v3 v3.0.1
 )

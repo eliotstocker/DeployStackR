@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"deploystackr/pkg/config"
+	"deploystackr/pkg/ext"
 )
 
 // CommitInfo holds metadata for a Git commit.
@@ -47,13 +48,14 @@ type VersionDiffOptions struct {
 
 // ChangelogDiff represents the comparison between two releases/tags.
 type ChangelogDiff struct {
-	FromVersion string      `json:"from_version"`
-	ToVersion   string      `json:"to_version"`
-	Commits     []DiffEntry `json:"commits"`
-	DiffStat    string      `json:"diff_stat,omitempty"`
-	RawDiff     string      `json:"raw_diff,omitempty"`
-	IsRollback  bool        `json:"is_rollback,omitempty"`
-	Error       string      `json:"error,omitempty"`
+	FromVersion string        `json:"from_version"`
+	ToVersion   string        `json:"to_version"`
+	Commits     []DiffEntry   `json:"commits"`
+	DiffStat    string        `json:"diff_stat,omitempty"`
+	RawDiff     string        `json:"raw_diff,omitempty"`
+	IsRollback  bool          `json:"is_rollback,omitempty"`
+	Error       string        `json:"error,omitempty"`
+	Plugins     ext.PluginMap `json:"plugins,omitempty"`
 }
 
 var (
@@ -423,15 +425,136 @@ func LogFileCommits(ctx context.Context, repoDir, branch, targetFile string) ([]
 	return commits, nil
 }
 
+// TreeEntry represents a single entry returned by git ls-tree.
+type TreeEntry struct {
+	Path string `json:"path"`
+	Type string `json:"type"` // "blob" | "tree" | "commit"
+	Size int64  `json:"size,omitempty"`
+}
+
+// SanitizeGitRef validates a Git ref/SHA against flag injection, traversal, and control characters.
+func SanitizeGitRef(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", fmt.Errorf("empty git ref")
+	}
+	if strings.HasPrefix(ref, "-") || strings.ContainsRune(ref, 0) || strings.ContainsAny(ref, "\r\n") {
+		return "", fmt.Errorf("invalid git ref")
+	}
+	if strings.Contains(ref, "..") {
+		return "", fmt.Errorf("invalid git ref range")
+	}
+	return ref, nil
+}
+
+// SanitizeGitPath validates a repository-relative file or directory path against traversal and flag injection.
+func SanitizeGitPath(p string, allowEmpty bool) (string, error) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", fmt.Errorf("empty git path")
+	}
+	if strings.HasPrefix(p, "-") || strings.HasPrefix(p, "/") || strings.ContainsRune(p, 0) || strings.ContainsAny(p, "\r\n") {
+		return "", fmt.Errorf("invalid git path")
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(p))
+	if cleaned == "." {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", fmt.Errorf("empty git path")
+	}
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+		return "", fmt.Errorf("path traversal not allowed")
+	}
+	return cleaned, nil
+}
+
 // ShowFileAtCommit retrieves the raw content of targetFile at a specific commit.
 func ShowFileAtCommit(ctx context.Context, repoDir, commitSHA, targetFile string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", "show", fmt.Sprintf("%s:%s", commitSHA, targetFile))
+	safeRef, err := SanitizeGitRef(commitSHA)
+	if err != nil {
+		return nil, err
+	}
+	safeFile, err := SanitizeGitPath(targetFile, false)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "git", "show", fmt.Sprintf("%s:%s", safeRef, safeFile))
 	cmd.Dir = repoDir
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git show %s:%s failed: %w", commitSHA, targetFile, err)
+		return nil, fmt.Errorf("git show %s:%s failed: %w", safeRef, safeFile, err)
 	}
 	return out, nil
+}
+
+// ResolveRef resolves a ref or tag (with optional tagPrefix or v-prefix fallback) inside repoDir.
+func ResolveRef(ctx context.Context, repoDir, ref string, tagPrefix ...string) string {
+	safeRef, err := SanitizeGitRef(ref)
+	if err != nil {
+		return ""
+	}
+	return resolveGitRef(ctx, repoDir, safeRef, tagPrefix...)
+}
+
+// ListTreeAtCommit lists tree entries at a given ref/SHA, optionally scoped under prefix.
+func ListTreeAtCommit(ctx context.Context, repoDir, ref, prefix string, maxEntries int) ([]TreeEntry, error) {
+	safeRef, err := SanitizeGitRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	safePrefix, err := SanitizeGitPath(prefix, true)
+	if err != nil {
+		return nil, err
+	}
+	if maxEntries <= 0 {
+		maxEntries = 2000
+	}
+
+	args := []string{"ls-tree", "-r", "-l", safeRef}
+	if safePrefix != "" {
+		args = append(args, "--", safePrefix)
+	}
+
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repoDir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-tree %s failed: %w", safeRef, err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	entries := make([]TreeEntry, 0, len(lines))
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		tabIdx := strings.IndexByte(line, '\t')
+		if tabIdx < 0 {
+			continue
+		}
+		meta := strings.Fields(line[:tabIdx])
+		filePath := line[tabIdx+1:]
+		if len(meta) < 4 {
+			continue
+		}
+		var size int64
+		if meta[3] != "-" {
+			size, _ = strconv.ParseInt(meta[3], 10, 64)
+		}
+		entries = append(entries, TreeEntry{
+			Path: filePath,
+			Type: meta[1],
+			Size: size,
+		})
+		if len(entries) >= maxEntries {
+			break
+		}
+	}
+	return entries, nil
 }
 
 // CleanVersionRef strips image repository names and digest suffixes from a version reference.

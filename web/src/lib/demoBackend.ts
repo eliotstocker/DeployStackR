@@ -9,7 +9,10 @@ import type {
     PromotionRequest,
     PromotionResult,
     ServiceResponse,
-    VersionInfo
+    VersionInfo,
+    PluginStatus,
+    PluginActionRequest,
+    PluginActionResult
 } from '../types';
 import type {ApiClient} from './api';
 
@@ -997,6 +1000,23 @@ export async function fetchReleasePRs(service: string): Promise<Record<string, n
     return JSON.parse(JSON.stringify(state.prs[service] || {}));
 }
 
+export function fetchPlugins(): Promise<PluginStatus[]> {
+    return Promise.resolve([]);
+}
+
+export function invokePluginAction(
+    pluginId: string,
+    actionId: string,
+    _payload: PluginActionRequest = {}
+): Promise<PluginActionResult> {
+    return Promise.resolve({
+        run_id: 'demo_run',
+        plugin_id: pluginId,
+        action: actionId,
+        status: 'ok'
+    });
+}
+
 type AssertExtends<T extends U, U> = T;
 type _DemoApiCheck = AssertExtends<{
     API_BASE: typeof API_BASE;
@@ -1012,4 +1032,6 @@ type _DemoApiCheck = AssertExtends<{
     triggerSync: typeof triggerSync;
     fetchServiceStatus: typeof fetchServiceStatus;
     fetchReleasePRs: typeof fetchReleasePRs;
+    fetchPlugins: typeof fetchPlugins;
+    invokePluginAction: typeof invokePluginAction;
 }, ApiClient>;
