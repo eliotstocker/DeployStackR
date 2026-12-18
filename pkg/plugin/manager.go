@@ -91,6 +91,7 @@ type Manager struct {
 	pluginsDir string
 	deps       HostDeps
 	extStore   *ExtensionStore
+	cache      *PluginCache
 	bus        *EventBus
 	gen        *generation
 	inFlight   sync.Map // string key -> struct{}
@@ -99,6 +100,9 @@ type Manager struct {
 func NewManager(cfg *config.Config, pluginsDir string, deps HostDeps) *Manager {
 	if deps.ExtStore == nil {
 		deps.ExtStore = NewExtensionStore(0, 0, 0)
+	}
+	if deps.Cache == nil {
+		deps.Cache = NewPluginCache(0, 0, 0, 0, 0)
 	}
 	if deps.Bus == nil {
 		deps.Bus = NewEventBus(0, 0, 0)
@@ -115,6 +119,7 @@ func NewManager(cfg *config.Config, pluginsDir string, deps HostDeps) *Manager {
 		pluginsDir: dir,
 		deps:       deps,
 		extStore:   deps.ExtStore,
+		cache:      deps.Cache,
 		bus:        deps.Bus,
 		gen:        &generation{plugins: make(map[string]*loadedPlugin)},
 	}
@@ -125,6 +130,13 @@ func (m *Manager) ExtStore() *ExtensionStore {
 		return nil
 	}
 	return m.extStore
+}
+
+func (m *Manager) Cache() *PluginCache {
+	if m == nil {
+		return nil
+	}
+	return m.cache
 }
 
 func (m *Manager) Bus() *EventBus {
@@ -222,6 +234,14 @@ func (m *Manager) LoadAll(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if oldGen != nil {
+		if m.cache != nil {
+			for id := range oldGen.plugins {
+				nextLP, ok := nextGen.plugins[id]
+				if !ok || !nextLP.enabled || nextLP.loadErr != "" {
+					m.cache.DeletePlugin(id)
+				}
+			}
+		}
 		m.closeGeneration(ctx, oldGen)
 	}
 	return nil

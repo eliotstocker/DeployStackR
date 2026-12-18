@@ -55,6 +55,9 @@
             "upstream.meta",
             "http.request",
             "plugin.get_data",
+            "cache.get",
+            "cache.set",
+            "cache.delete",
             "is_cancelled"
           ]
         },
@@ -136,6 +139,81 @@
           "enum": ["progress", "enrichment", "ui_patch", "diagnostic", "completed", "error", "plugins_reloaded"]
         },
         "payload": {}
+      }
+    },
+    "CacheGetParams": {
+      "type": "object",
+      "required": ["key"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "CacheGetResult": {
+      "type": "object",
+      "required": ["hit"],
+      "properties": {
+        "hit": { "type": "boolean" },
+        "value": {}
+      }
+    },
+    "CacheSetParams": {
+      "type": "object",
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "value": {},
+        "ttl_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 }
+      }
+    },
+    "CacheSetResult": {
+      "type": "object",
+      "required": ["stored", "ttl_seconds"],
+      "properties": {
+        "stored": { "type": "boolean" },
+        "ttl_seconds": { "type": "integer" }
+      }
+    },
+    "CacheDeleteParams": {
+      "type": "object",
+      "required": ["key"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "CacheDeleteResult": {
+      "type": "object",
+      "required": ["deleted"],
+      "properties": {
+        "deleted": { "type": "boolean" }
+      }
+    },
+    "HTTPRequestParams": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "method": { "type": "string", "enum": ["GET", "POST", "HEAD"] },
+        "url": { "type": "string" },
+        "headers": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "body": { "type": "string" },
+        "cacheable": { "type": "boolean" },
+        "cache_ttl_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 }
+      }
+    },
+    "HTTPRequestResult": {
+      "type": "object",
+      "required": ["status", "encoding", "body"],
+      "properties": {
+        "status": { "type": "integer" },
+        "headers": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "encoding": { "type": "string", "enum": ["utf8", "base64"] },
+        "body": { "type": "string" },
+        "cached": { "type": "boolean" }
       }
     }
   }

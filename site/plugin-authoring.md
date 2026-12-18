@@ -132,9 +132,12 @@ export function ds_call(reqPtr: usize, reqLen: i32): u64 {
 - `is_cancelled`: returns `{"cancelled": true|false}`
 - `event.emit`: push `progress`, `enrichment`, `ui_patch`, or `diagnostic` events to the host SSE bus (rate-limited at 10/s burst 20; `enrichment` always stores strictly under your own `plugin_id`).
 - `plugin.get_data`: read-only lookup of another plugin's enrichment: `{"entity_kind": "version", "entity_key": "billing@v1.0.0", "plugin_id": "sbom"}` (combine with `depends_on: ["sbom"]` in your manifest for guaranteed execution wave ordering).
+- `cache.get`: read from your plugin's isolated in-memory cache (`{"key": "repo:billing@v1.0.0"}`) -> `{"hit": true, "value": ...}`.
+- `cache.set`: write any JSON value to your plugin's isolated in-memory LRU/TTL cache (`{"key": "...", "value": {...}, "ttl_seconds": 600}`) -> `{"stored": true, "ttl_seconds": 600}` (default 15m TTL, max 24h TTL, 256 KB max value, 512 entries & 8 MB cap per plugin).
+- `cache.delete`: delete a key from your plugin's cache (`{"key": "..."}`) -> `{"deleted": true|false}`.
 - `git.read_file` / `git.list_tree`: *(requires `git_read`)* read repository files/trees at any tag/commit SHA from `context` or `gitops` bare clones.
 - `upstream.meta`: *(requires `upstream_read`)* read service source config and discovered versions.
-- `http.request`: *(requires `http_egress`)* allowlisted `GET`/`POST`/`HEAD` with SSRF blocking on loopback, private, and cloud metadata IPs.
+- `http.request`: *(requires `http_egress`)* allowlisted `GET`/`POST`/`HEAD` with SSRF blocking on loopback, private, and cloud metadata IPs. Set `"cacheable": true` to cache `2xx` responses per plugin under an auto-computed SHA-256 key (`method`, `url`, canonicalized `headers`, `body`) for `300s` (5m) by default or `"cache_ttl_seconds"` per request; cache hits return `"cached": true` and do not consume `max_requests_per_run`.
 
 ---
 

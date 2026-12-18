@@ -2,8 +2,11 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +40,7 @@ type HostDeps struct {
 	Indexer  *indexer.Indexer
 	Store    *store.MemoryStore
 	ExtStore *ExtensionStore
+	Cache    *PluginCache
 	Bus      *EventBus
 	//HTTPClient is an optional test override; production uses SSRF-safe safeHTTPClient.
 	HTTPClient *http.Client
@@ -123,7 +128,7 @@ func ResolveGrantedCapabilities(declared CapabilitySpec, entry *config.PluginEnt
 
 // SupportedHostOps returns the host ops available under granted capabilities.
 func SupportedHostOps(granted CapabilitySpec) []string {
-	ops := []string{HostOpLog, HostOpEventEmit, HostOpGetData, HostOpIsCancelled}
+	ops := []string{HostOpLog, HostOpEventEmit, HostOpGetData, HostOpCacheGet, HostOpCacheSet, HostOpCacheDelete, HostOpIsCancelled}
 	if granted.GitRead != nil && len(granted.GitRead.Repos) > 0 {
 		ops = append(ops, HostOpGitReadFile, HostOpGitListTree)
 	}
@@ -172,6 +177,12 @@ func (h *capabilityHandler) Handle(ctx context.Context, reqBytes []byte) []byte 
 		return h.handleEventEmit(req.Params)
 	case HostOpGetData:
 		return h.handleGetData(req.Params)
+	case HostOpCacheGet:
+		return h.handleCacheGet(req.Params)
+	case HostOpCacheSet:
+		return h.handleCacheSet(req.Params)
+	case HostOpCacheDelete:
+		return h.handleCacheDelete(req.Params)
 	case HostOpGitReadFile:
 		return h.handleGitReadFile(ctx, req.Params)
 	case HostOpGitListTree:
@@ -278,6 +289,64 @@ func (h *capabilityHandler) handleGetData(raw json.RawMessage) []byte {
 		return marshalHostOK(GetDataResult{Found: false})
 	}
 	return marshalHostOK(GetDataResult{Found: true, Entry: entry})
+}
+
+func (h *capabilityHandler) handleCacheGet(raw json.RawMessage) []byte {
+	var p CacheGetParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return marshalHostErr("ERR_BAD_REQUEST", err.Error())
+	}
+	if h.deps.Cache == nil {
+		return marshalHostErr("ERR_UNAVAILABLE", "plugin cache unavailable")
+	}
+	if p.Key == "" {
+		return marshalHostErr("ERR_BAD_REQUEST", ErrCacheInvalidKey.Error())
+	}
+	val, hit := h.deps.Cache.Get(h.pluginID, p.Key)
+	if !hit {
+		return marshalHostOK(CacheGetResult{Hit: false})
+	}
+	return marshalHostOK(CacheGetResult{Hit: true, Value: val})
+}
+
+func (h *capabilityHandler) handleCacheSet(raw json.RawMessage) []byte {
+	var p CacheSetParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return marshalHostErr("ERR_BAD_REQUEST", err.Error())
+	}
+	if h.deps.Cache == nil {
+		return marshalHostErr("ERR_UNAVAILABLE", "plugin cache unavailable")
+	}
+	var ttl time.Duration
+	if p.TTLSeconds > 0 {
+		ttl = time.Duration(p.TTLSeconds) * time.Second
+	}
+	effTTL, err := h.deps.Cache.Set(h.pluginID, p.Key, p.Value, ttl)
+	if err != nil {
+		if errors.Is(err, ErrCacheValueTooLarge) {
+			return marshalHostErr("ERR_TOO_LARGE", err.Error())
+		}
+		return marshalHostErr("ERR_BAD_REQUEST", err.Error())
+	}
+	return marshalHostOK(CacheSetResult{
+		Stored:     true,
+		TTLSeconds: int(effTTL.Seconds()),
+	})
+}
+
+func (h *capabilityHandler) handleCacheDelete(raw json.RawMessage) []byte {
+	var p CacheDeleteParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return marshalHostErr("ERR_BAD_REQUEST", err.Error())
+	}
+	if h.deps.Cache == nil {
+		return marshalHostErr("ERR_UNAVAILABLE", "plugin cache unavailable")
+	}
+	if p.Key == "" {
+		return marshalHostErr("ERR_BAD_REQUEST", ErrCacheInvalidKey.Error())
+	}
+	deleted := h.deps.Cache.Delete(h.pluginID, p.Key)
+	return marshalHostOK(CacheDeleteResult{Deleted: deleted})
 }
 
 var (
@@ -502,17 +571,47 @@ func (h *capabilityHandler) handleUpstreamMeta(raw json.RawMessage) []byte {
 	})
 }
 
+func computeHTTPCacheKey(method, rawURL string, headers map[string]string, body string) string {
+	h := sha256.New()
+	h.Write([]byte(strings.ToUpper(strings.TrimSpace(method))))
+	h.Write([]byte{0})
+	h.Write([]byte(rawURL))
+	h.Write([]byte{0})
+	if len(headers) > 0 {
+		keys := make([]string, 0, len(headers))
+		canon := make(map[string]string, len(headers))
+		for k, v := range headers {
+			if strings.EqualFold(k, "Host") {
+				continue
+			}
+			lk := strings.ToLower(strings.TrimSpace(k))
+			if lk == "" {
+				continue
+			}
+			if _, seen := canon[lk]; !seen {
+				keys = append(keys, lk)
+			}
+			canon[lk] = v
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			h.Write([]byte(k))
+			h.Write([]byte{':'})
+			h.Write([]byte(canon[k]))
+			h.Write([]byte{0})
+		}
+	}
+	h.Write([]byte{0})
+	h.Write([]byte(body))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func (h *capabilityHandler) handleHTTPRequest(ctx context.Context, raw json.RawMessage) []byte {
 	if h.granted.HTTPEgress == nil || len(h.granted.HTTPEgress.AllowedHosts) < 1 {
 		return marshalHostErr("ERR_DENIED", "http_egress capability not granted")
 	}
 
-	var p struct {
-		Method  string            `json:"method"`
-		URL     string            `json:"url"`
-		Headers map[string]string `json:"headers,omitempty"`
-		Body    string            `json:"body,omitempty"`
-	}
+	var p HTTPRequestParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return marshalHostErr("ERR_BAD_REQUEST", err.Error())
 	}
@@ -545,6 +644,19 @@ func (h *capabilityHandler) handleHTTPRequest(ctx context.Context, raw json.RawM
 	//reject literal private/loopback/link-local IPs immediately before dialing
 	if ip := net.ParseIP(targetHost); ip != nil && isBlockedIP(ip) {
 		return marshalHostErr("ERR_SSRF_BLOCKED", fmt.Sprintf("blocked private/local IP %s", targetHost))
+	}
+
+	httpCacheBucket := h.pluginID + "\x00http"
+	var cacheKey string
+	if p.Cacheable && h.deps.Cache != nil {
+		cacheKey = computeHTTPCacheKey(method, parsedURL.String(), p.Headers, p.Body)
+		if cachedRaw, hit := h.deps.Cache.Get(httpCacheBucket, cacheKey); hit {
+			var cached HTTPRequestResult
+			if err := json.Unmarshal(cachedRaw, &cached); err == nil {
+				cached.Cached = true
+				return marshalHostOK(cached)
+			}
+		}
 	}
 
 	maxReqs := h.granted.HTTPEgress.MaxRequestsPerRun
@@ -608,12 +720,24 @@ func (h *capabilityHandler) handleHTTPRequest(ctx context.Context, raw json.RawM
 		}
 	}
 
-	return marshalHostOK(map[string]any{
-		"status":   resp.StatusCode,
-		"headers":  respHeaders,
-		"encoding": encoding,
-		"body":     bodyOut,
-	})
+	result := HTTPRequestResult{
+		Status:   resp.StatusCode,
+		Headers:  respHeaders,
+		Encoding: encoding,
+		Body:     bodyOut,
+	}
+
+	if p.Cacheable && h.deps.Cache != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		ttl := DefaultHTTPCacheTTL
+		if p.CacheTTLSeconds > 0 {
+			ttl = time.Duration(p.CacheTTLSeconds) * time.Second
+		}
+		if encoded, err := json.Marshal(result); err == nil {
+			_, _ = h.deps.Cache.Set(httpCacheBucket, cacheKey, encoded, ttl)
+		}
+	}
+
+	return marshalHostOK(result)
 }
 
 func isBlockedIP(ip net.IP) bool {

@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -451,4 +452,411 @@ func waitForCondition(t *testing.T, timeout time.Duration, fn func() bool) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for condition")
+}
+
+func TestPluginCacheUnit(t *testing.T) {
+	c := NewPluginCache(2, 32, 24, 5*time.Second, 10*time.Second)
+
+	//Miss on empty cache
+	if _, ok := c.Get("plugin-a", "missing"); ok {
+		t.Fatal("expected miss on empty cache")
+	}
+
+	//Invalid key / value / oversize checks
+	if _, err := c.Set("plugin-a", "", json.RawMessage(`1`), 0); !errors.Is(err, ErrCacheInvalidKey) {
+		t.Fatalf("expected ErrCacheInvalidKey for empty key, got %v", err)
+	}
+	if _, err := c.Set("plugin-a", strings.Repeat("k", DefaultCacheMaxKeyBytes+1), json.RawMessage(`1`), 0); !errors.Is(err, ErrCacheInvalidKey) {
+		t.Fatalf("expected ErrCacheInvalidKey for long key, got %v", err)
+	}
+	if _, err := c.Set("plugin-a", "badjson", json.RawMessage(`{broken`), 0); !errors.Is(err, ErrCacheInvalidValue) {
+		t.Fatalf("expected ErrCacheInvalidValue, got %v", err)
+	}
+	if _, err := c.Set("plugin-a", "big", json.RawMessage(`"`+strings.Repeat("x", 30)+`"`), 0); !errors.Is(err, ErrCacheValueTooLarge) {
+		t.Fatalf("expected ErrCacheValueTooLarge, got %v", err)
+	}
+
+	//TTL default and max clamping
+	if eff, err := c.Set("plugin-a", "k1", json.RawMessage(`{"v":1}`), 0); err != nil || eff != 5*time.Second {
+		t.Fatalf("expected default TTL 5s, got (%v, %v)", eff, err)
+	}
+	if eff, err := c.Set("plugin-a", "k2", json.RawMessage(`{"v":2}`), time.Minute); err != nil || eff != 10*time.Second {
+		t.Fatalf("expected clamped TTL 10s, got (%v, %v)", eff, err)
+	}
+
+	//Cross-plugin isolation: plugin-b cannot read or delete plugin-a keys, nor evict plugin-a
+	if _, ok := c.Get("plugin-b", "k1"); ok {
+		t.Fatal("plugin-b should not see plugin-a's key")
+	}
+	if c.Delete("plugin-b", "k1") {
+		t.Fatal("plugin-b should not be able to delete plugin-a's key")
+	}
+	if _, err := c.Set("plugin-b", "b1", json.RawMessage(`{"b":1}`), 0); err != nil {
+		t.Fatalf("plugin-b set b1: %v", err)
+	}
+	if _, err := c.Set("plugin-b", "b2", json.RawMessage(`{"b":2}`), 0); err != nil {
+		t.Fatalf("plugin-b set b2: %v", err)
+	}
+
+	//Returned value must be a clone (mutating caller slice must not mutate cached value)
+	got, ok := c.Get("plugin-a", "k1")
+	if !ok || string(got) != `{"v":1}` {
+		t.Fatalf("unexpected k1 value: %q (ok=%v)", string(got), ok)
+	}
+	got[2] = 'X'
+	gotAgain, ok := c.Get("plugin-a", "k1")
+	if !ok || string(gotAgain) != `{"v":1}` {
+		t.Fatalf("cache value mutated via returned slice alias: %q", string(gotAgain))
+	}
+
+	//Because Get("plugin-a", "k1") bumped LRU seq, k2 is now oldest in plugin-a.
+	//Inserting k3 should evict k2 (maxEntriesPerPlugin=2) while preserving k1.
+	if _, err := c.Set("plugin-a", "k3", json.RawMessage(`{"v":3}`), 0); err != nil {
+		t.Fatalf("set k3: %v", err)
+	}
+	if _, ok := c.Get("plugin-a", "k2"); ok {
+		t.Fatal("expected LRU entry k2 to be evicted")
+	}
+	if _, ok := c.Get("plugin-a", "k1"); !ok {
+		t.Fatal("expected recently read entry k1 to stay cached")
+	}
+
+	//Byte cap eviction: maxBytesPerPlugin=32. Setting 20-byte entry evicts older entries until it fits.
+	if _, err := c.Set("plugin-a", "k4", json.RawMessage(`"123456789012345678"`), 0); err != nil {
+		t.Fatalf("set k4: %v", err)
+	}
+	if _, ok := c.Get("plugin-a", "k3"); ok {
+		t.Fatal("expected k3 evicted due to byte cap")
+	}
+	if v, ok := c.Get("plugin-a", "k4"); !ok || len(v) != 20 {
+		t.Fatalf("expected k4 cached, got %q (ok=%v)", string(v), ok)
+	}
+
+	//Delete key & DeletePlugin
+	if !c.Delete("plugin-a", "k4") {
+		t.Fatal("expected Delete k4 to return true")
+	}
+	if _, ok := c.Get("plugin-a", "k4"); ok {
+		t.Fatal("expected k4 missing after delete")
+	}
+	c.DeletePlugin("plugin-a")
+	if _, ok := c.Get("plugin-a", "k1"); ok {
+		t.Fatal("expected plugin-a bucket cleared after DeletePlugin")
+	}
+	if _, ok := c.Get("plugin-b", "b1"); !ok {
+		t.Fatal("expected plugin-b unaffected by DeletePlugin(plugin-a)")
+	}
+
+	//TTL expiry
+	shortCache := NewPluginCache(10, 1024, 256, 25*time.Millisecond, time.Second)
+	if _, err := shortCache.Set("plugin-a", "ephemeral", json.RawMessage(`{"ok":true}`), 25*time.Millisecond); err != nil {
+		t.Fatalf("shortCache set: %v", err)
+	}
+	if _, ok := shortCache.Get("plugin-a", "ephemeral"); !ok {
+		t.Fatal("expected immediate hit before expiry")
+	}
+	time.Sleep(45 * time.Millisecond)
+	if _, ok := shortCache.Get("plugin-a", "ephemeral"); ok {
+		t.Fatal("expected cache miss after TTL expiration")
+	}
+}
+
+func TestPluginHostCacheAcrossInvocations(t *testing.T) {
+	sharedCache := NewPluginCache(0, 0, 0, 0, 0)
+	manifestFor := func(id, action string) string {
+		return `{"ok":true,"result":{"api_version":"deploystackr.plugin/v1","id":"` + id + `","name":"` + id + `","version":"1.0.0","actions":[{"id":"` + action + `","title":"Run","scope":"global","required_permission":"read"}]}}`
+	}
+
+	//1. Instance 1 of cache-p writes via cache.set
+	dirSet := t.TempDir()
+	wasmSet := buildHostCallingWasm(
+		manifestFor("cache-p", "set"),
+		`{"op":"cache.set","params":{"key":"repo:svc@v1.0.0","value":{"stack":"Go","files":42},"ttl_seconds":600}}`,
+	)
+	if err := os.WriteFile(filepath.Join(dirSet, "cache-p.wasm"), wasmSet, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgSet := &config.Config{Plugins: &config.PluginsConfig{
+		Installed: map[string]*config.PluginEntryConfig{
+			"cache-p": {Enabled: boolRef(true)},
+		},
+	}}
+	mgrSet := NewManager(cfgSet, dirSet, HostDeps{Config: cfgSet, Cache: sharedCache})
+	defer mgrSet.Close(context.Background())
+	if err := mgrSet.LoadAll(context.Background()); err != nil {
+		t.Fatalf("mgrSet LoadAll: %v", err)
+	}
+	setRes, err := mgrSet.InvokeAction(context.Background(), "cache-p", "set", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("InvokeAction set: %v", err)
+	}
+	var setWrap struct {
+		HostResp HostResponse `json:"host_resp"`
+	}
+	_ = json.Unmarshal(setRes.Result, &setWrap)
+	if !setWrap.HostResp.OK || !strings.Contains(string(setWrap.HostResp.Result), `"stored":true`) {
+		t.Fatalf("expected cache.set stored=true, got: %s", string(setRes.Result))
+	}
+
+	//2. Fresh Wasm instance of cache-p reads via cache.get and gets the persisted JSON
+	dirGet := t.TempDir()
+	wasmGet := buildHostCallingWasm(
+		manifestFor("cache-p", "get"),
+		`{"op":"cache.get","params":{"key":"repo:svc@v1.0.0"}}`,
+	)
+	if err := os.WriteFile(filepath.Join(dirGet, "cache-p.wasm"), wasmGet, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgrGet := NewManager(cfgSet, dirGet, HostDeps{Config: cfgSet, Cache: sharedCache})
+	defer mgrGet.Close(context.Background())
+	if err := mgrGet.LoadAll(context.Background()); err != nil {
+		t.Fatalf("mgrGet LoadAll: %v", err)
+	}
+	getRes, err := mgrGet.InvokeAction(context.Background(), "cache-p", "get", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("InvokeAction get: %v", err)
+	}
+	var getWrap struct {
+		HostResp struct {
+			OK     bool           `json:"ok"`
+			Result CacheGetResult `json:"result"`
+		} `json:"host_resp"`
+	}
+	_ = json.Unmarshal(getRes.Result, &getWrap)
+	if !getWrap.HostResp.OK || !getWrap.HostResp.Result.Hit || !strings.Contains(string(getWrap.HostResp.Result.Value), `"stack":"Go"`) {
+		t.Fatalf("expected cache.get hit with stored value, got: %s", string(getRes.Result))
+	}
+
+	//3. Separate plugin other-p tries cache.get with same key and must miss
+	dirOther := t.TempDir()
+	wasmOther := buildHostCallingWasm(
+		manifestFor("other-p", "get"),
+		`{"op":"cache.get","params":{"key":"repo:svc@v1.0.0"}}`,
+	)
+	if err := os.WriteFile(filepath.Join(dirOther, "other-p.wasm"), wasmOther, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgOther := &config.Config{Plugins: &config.PluginsConfig{
+		Installed: map[string]*config.PluginEntryConfig{
+			"other-p": {Enabled: boolRef(true)},
+		},
+	}}
+	mgrOther := NewManager(cfgOther, dirOther, HostDeps{Config: cfgOther, Cache: sharedCache})
+	defer mgrOther.Close(context.Background())
+	if err := mgrOther.LoadAll(context.Background()); err != nil {
+		t.Fatalf("mgrOther LoadAll: %v", err)
+	}
+	otherRes, err := mgrOther.InvokeAction(context.Background(), "other-p", "get", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("InvokeAction other get: %v", err)
+	}
+	var otherWrap struct {
+		HostResp struct {
+			OK     bool           `json:"ok"`
+			Result CacheGetResult `json:"result"`
+		} `json:"host_resp"`
+	}
+	_ = json.Unmarshal(otherRes.Result, &otherWrap)
+	if !otherWrap.HostResp.OK || otherWrap.HostResp.Result.Hit {
+		t.Fatalf("expected cache.get miss for separate plugin other-p, got: %s", string(otherRes.Result))
+	}
+
+	//4. cache-p deletes the key via cache.delete, then second cache.get misses
+	dirDel := t.TempDir()
+	wasmDel := buildHostCallingWasm(
+		manifestFor("cache-p", "del"),
+		`{"op":"cache.delete","params":{"key":"repo:svc@v1.0.0"}}`,
+	)
+	if err := os.WriteFile(filepath.Join(dirDel, "cache-p.wasm"), wasmDel, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgrDel := NewManager(cfgSet, dirDel, HostDeps{Config: cfgSet, Cache: sharedCache})
+	defer mgrDel.Close(context.Background())
+	_ = mgrDel.LoadAll(context.Background())
+	delRes, err := mgrDel.InvokeAction(context.Background(), "cache-p", "del", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("InvokeAction del: %v", err)
+	}
+	if !strings.Contains(string(delRes.Result), `"deleted":true`) {
+		t.Fatalf("expected deleted=true, got: %s", string(delRes.Result))
+	}
+
+	getAfterDel, err := mgrGet.InvokeAction(context.Background(), "cache-p", "get", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("InvokeAction get after delete: %v", err)
+	}
+	var getAfterWrap struct {
+		HostResp struct {
+			OK     bool           `json:"ok"`
+			Result CacheGetResult `json:"result"`
+		} `json:"host_resp"`
+	}
+	_ = json.Unmarshal(getAfterDel.Result, &getAfterWrap)
+	if !getAfterWrap.HostResp.OK || getAfterWrap.HostResp.Result.Hit {
+		t.Fatalf("expected cache.get miss after cache.delete, got: %s", string(getAfterDel.Result))
+	}
+}
+
+func TestPluginHostHTTPCache(t *testing.T) {
+	sharedCache := NewPluginCache(0, 0, 0, 0, 0)
+	var hits int
+	statusCode := http.StatusOK
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hits++
+			return &http.Response{
+				StatusCode: statusCode,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"hit":` + strings.TrimSpace(strings.ReplaceAll(time.Now().Format("150405"), ".", "")) + `,"count":` + string(rune('0'+hits)) + `}`)),
+			}, nil
+		}),
+	}
+
+	dir := t.TempDir()
+	manifestA := `{"ok":true,"result":{"api_version":"deploystackr.plugin/v1","id":"http-cache-a","name":"A","version":"1.0.0","capabilities":{"http_egress":{"allowed_hosts":["api.osv.dev"],"max_requests_per_run":1}},"actions":[{"id":"fetch","title":"Fetch","scope":"global","required_permission":"read"}]}}`
+	wasmA := buildHostCallingWasm(manifestA, `{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/vulns","headers":{"Accept":"application/json"},"cacheable":true}}`)
+	if err := os.WriteFile(filepath.Join(dir, "a.wasm"), wasmA, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestB := `{"ok":true,"result":{"api_version":"deploystackr.plugin/v1","id":"http-cache-b","name":"B","version":"1.0.0","capabilities":{"http_egress":{"allowed_hosts":["api.osv.dev"],"max_requests_per_run":1}},"actions":[{"id":"fetch","title":"Fetch","scope":"global","required_permission":"read"}]}}`
+	wasmB := buildHostCallingWasm(manifestB, `{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/vulns","headers":{"Accept":"application/json"},"cacheable":true}}`)
+	if err := os.WriteFile(filepath.Join(dir, "b.wasm"), wasmB, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Plugins: &config.PluginsConfig{
+		Installed: map[string]*config.PluginEntryConfig{
+			"http-cache-a": {
+				Enabled: boolRef(true),
+				Capabilities: &config.PluginCapabilityGrants{
+					HTTPEgress: &config.PluginHTTPEgressGrant{AllowedHosts: []string{"api.osv.dev"}, MaxRequestsPerRun: 1},
+				},
+			},
+			"http-cache-b": {
+				Enabled: boolRef(true),
+				Capabilities: &config.PluginCapabilityGrants{
+					HTTPEgress: &config.PluginHTTPEgressGrant{AllowedHosts: []string{"api.osv.dev"}, MaxRequestsPerRun: 1},
+				},
+			},
+		},
+	}}
+	mgr := NewManager(cfg, dir, HostDeps{Config: cfg, Cache: sharedCache, HTTPClient: mockClient})
+	defer mgr.Close(context.Background())
+	if err := mgr.LoadAll(context.Background()); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+
+	decodeHTTP := func(res *ActionInvokeResult) HTTPRequestResult {
+		t.Helper()
+		var wrap struct {
+			HostResp struct {
+				OK     bool              `json:"ok"`
+				Result HTTPRequestResult `json:"result"`
+				Error  *ABIError         `json:"error,omitempty"`
+			} `json:"host_resp"`
+		}
+		_ = json.Unmarshal(res.Result, &wrap)
+		if !wrap.HostResp.OK {
+			t.Fatalf("expected OK HTTP host response, got error=%+v raw=%s", wrap.HostResp.Error, string(res.Result))
+		}
+		return wrap.HostResp.Result
+	}
+
+	//1. First call misses cache and hits transport once
+	r1, err := mgr.InvokeAction(context.Background(), "http-cache-a", "fetch", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("call 1: %v", err)
+	}
+	res1 := decodeHTTP(r1)
+	if res1.Cached || hits != 1 {
+		t.Fatalf("expected miss on 1st call (cached=%v hits=%d)", res1.Cached, hits)
+	}
+
+	//2. Second call from same plugin hits cache (cached=true, hits still 1)
+	r2, err := mgr.InvokeAction(context.Background(), "http-cache-a", "fetch", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("call 2: %v", err)
+	}
+	res2 := decodeHTTP(r2)
+	if !res2.Cached || hits != 1 || res2.Body != res1.Body {
+		t.Fatalf("expected cache hit with identical body (cached=%v hits=%d)", res2.Cached, hits)
+	}
+
+	//3. Separate plugin B must NOT receive A's cached HTTP response
+	rB, err := mgr.InvokeAction(context.Background(), "http-cache-b", "fetch", ActionInvokeRequest{})
+	if err != nil {
+		t.Fatalf("call B: %v", err)
+	}
+	resB := decodeHTTP(rB)
+	if resB.Cached || hits != 2 {
+		t.Fatalf("expected plugin B to miss A's cache (cached=%v hits=%d)", resB.Cached, hits)
+	}
+
+	//4. Direct capabilityHandler checks: default 5m TTL vs custom TTL, non-cacheable, distinct headers, 500 non-cached, quota not consumed on cache hit
+	h := newCapabilityHandler(
+		&Manifest{ID: "http-direct", Name: "Direct", Version: "1.0.0"},
+		"run-1",
+		CapabilitySpec{HTTPEgress: &HTTPEgressCap{AllowedHosts: []string{"api.osv.dev"}, MaxRequestsPerRun: 1}},
+		HostDeps{Cache: sharedCache, HTTPClient: mockClient},
+	)
+	callRaw := func(payload string) HostResponse {
+		raw := h.Handle(context.Background(), []byte(payload))
+		var resp HostResponse
+		_ = json.Unmarshal(raw, &resp)
+		return resp
+	}
+
+	//4a. Populate cache with 1 request
+	resp1 := callRaw(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/direct","headers":{"X-A":"1"},"cacheable":true,"cache_ttl_seconds":1}}`)
+	if !resp1.OK || hits != 3 {
+		t.Fatalf("expected live call (hits=%d): %+v", hits, resp1.Error)
+	}
+	//4b. Repeat call within same run with MaxRequestsPerRun=1 must hit cache and NOT trigger ERR_RATE_LIMITED
+	resp2 := callRaw(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/direct","headers":{"x-a":"1"},"cacheable":true,"cache_ttl_seconds":1}}`)
+	if !resp2.OK || hits != 3 || !strings.Contains(string(resp2.Result), `"cached":true`) {
+		t.Fatalf("expected cached hit without rate limit (hits=%d): ok=%v res=%s err=%+v", hits, resp2.OK, string(resp2.Result), resp2.Error)
+	}
+
+	//4c. Wait for TTL=1s expiration, then test with higher maxRequests on fresh handler
+	time.Sleep(1100 * time.Millisecond)
+	h2 := newCapabilityHandler(
+		&Manifest{ID: "http-direct", Name: "Direct", Version: "1.0.0"},
+		"run-2",
+		CapabilitySpec{HTTPEgress: &HTTPEgressCap{AllowedHosts: []string{"api.osv.dev"}, MaxRequestsPerRun: 5}},
+		HostDeps{Cache: sharedCache, HTTPClient: mockClient},
+	)
+	callH2 := func(payload string) (HostResponse, HTTPRequestResult) {
+		raw := h2.Handle(context.Background(), []byte(payload))
+		var resp HostResponse
+		_ = json.Unmarshal(raw, &resp)
+		var out HTTPRequestResult
+		_ = json.Unmarshal(resp.Result, &out)
+		return resp, out
+	}
+
+	_, expiredOut := callH2(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/direct","headers":{"X-A":"1"},"cacheable":true,"cache_ttl_seconds":60}}`)
+	if expiredOut.Cached || hits != 4 {
+		t.Fatalf("expected expired cache miss and re-fetch (cached=%v hits=%d)", expiredOut.Cached, hits)
+	}
+
+	//4d. Distinct header -> distinct auto key -> cache miss
+	_, hdrOut := callH2(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/direct","headers":{"X-A":"2"},"cacheable":true}}`)
+	if hdrOut.Cached || hits != 5 {
+		t.Fatalf("expected miss for different header value (cached=%v hits=%d)", hdrOut.Cached, hits)
+	}
+
+	//4e. Non-cacheable request always hits transport
+	_, nc1 := callH2(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/direct","headers":{"X-A":"1"},"cacheable":false}}`)
+	if nc1.Cached || hits != 6 {
+		t.Fatalf("expected non-cacheable to bypass cache (cached=%v hits=%d)", nc1.Cached, hits)
+	}
+
+	//4f. Non-2xx response with cacheable=true must not be cached
+	statusCode = http.StatusInternalServerError
+	_, errOut1 := callH2(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/fail","cacheable":true}}`)
+	_, errOut2 := callH2(`{"op":"http.request","params":{"method":"GET","url":"https://api.osv.dev/v1/fail","cacheable":true}}`)
+	if errOut1.Status != 500 || errOut2.Cached || hits != 8 {
+		t.Fatalf("expected 500 responses never cached (status=%d cached2=%v hits=%d)", errOut1.Status, errOut2.Cached, hits)
+	}
 }

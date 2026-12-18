@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -55,14 +56,30 @@ func buildPluginToolSchema(act plugin.ActionSpec) map[string]any {
 	}
 	if act.InputSchema != nil {
 		for k, v := range act.InputSchema {
+			if k == "properties" || k == "required" {
+				continue
+			}
 			schema[k] = v
 		}
+		if rawReq, ok := act.InputSchema["required"].([]string); ok {
+			reqCopy := make([]string, len(rawReq))
+			copy(reqCopy, rawReq)
+			schema["required"] = reqCopy
+		} else if rawReqAny, ok := act.InputSchema["required"].([]any); ok {
+			reqCopy := make([]any, len(rawReqAny))
+			copy(reqCopy, rawReqAny)
+			schema["required"] = reqCopy
+		}
 	}
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		props = map[string]any{}
-		schema["properties"] = props
+	props := map[string]any{}
+	if act.InputSchema != nil {
+		if existing, ok := act.InputSchema["properties"].(map[string]any); ok {
+			for k, v := range existing {
+				props[k] = v
+			}
+		}
 	}
+	schema["properties"] = props
 	if act.Scope != "global" {
 		if _, exists := props["service"]; !exists {
 			props["service"] = map[string]any{
@@ -116,8 +133,10 @@ func (s *Server) callPluginTool(ctx context.Context, binding plugin.MCPToolBindi
 		Version     string          `json:"version"`
 		Input       json.RawMessage `json:"input"`
 	}
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return toolError("invalid arguments: " + err.Error())
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return toolError("invalid arguments: " + err.Error())
+		}
 	}
 
 	svcName := strings.TrimSpace(args.Service)

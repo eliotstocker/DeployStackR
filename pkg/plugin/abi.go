@@ -32,6 +32,9 @@ const (
 	HostOpUpstreamMeta = "upstream.meta"
 	HostOpHTTPRequest  = "http.request"
 	HostOpGetData      = "plugin.get_data"
+	HostOpCacheGet     = "cache.get"
+	HostOpCacheSet     = "cache.set"
+	HostOpCacheDelete  = "cache.delete"
 	HostOpIsCancelled  = "is_cancelled"
 )
 
@@ -151,6 +154,51 @@ type GetDataParams struct {
 type GetDataResult struct {
 	Found bool            `json:"found"`
 	Entry *ext.PluginData `json:"entry,omitempty"`
+}
+
+type CacheGetParams struct {
+	Key string `json:"key"`
+}
+
+type CacheGetResult struct {
+	Hit   bool            `json:"hit"`
+	Value json.RawMessage `json:"value,omitempty"`
+}
+
+type CacheSetParams struct {
+	Key        string          `json:"key"`
+	Value      json.RawMessage `json:"value"`
+	TTLSeconds int             `json:"ttl_seconds,omitempty"`
+}
+
+type CacheSetResult struct {
+	Stored     bool `json:"stored"`
+	TTLSeconds int  `json:"ttl_seconds"`
+}
+
+type CacheDeleteParams struct {
+	Key string `json:"key"`
+}
+
+type CacheDeleteResult struct {
+	Deleted bool `json:"deleted"`
+}
+
+type HTTPRequestParams struct {
+	Method          string            `json:"method,omitempty"`
+	URL             string            `json:"url"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	Body            string            `json:"body,omitempty"`
+	Cacheable       bool              `json:"cacheable,omitempty"`
+	CacheTTLSeconds int               `json:"cache_ttl_seconds,omitempty"`
+}
+
+type HTTPRequestResult struct {
+	Status   int               `json:"status"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	Encoding string            `json:"encoding"`
+	Body     string            `json:"body"`
+	Cached   bool              `json:"cached,omitempty"`
 }
 
 func unpackPtrLen(v uint64) (uint32, uint32) {
