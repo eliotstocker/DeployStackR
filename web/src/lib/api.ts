@@ -7,7 +7,10 @@ import type {
     PromotionResult,
     AuthMeResponse,
     AuthProvidersResponse,
-    ClusterStatus
+    ClusterStatus,
+    PluginStatus,
+    PluginActionRequest,
+    PluginActionResult
 } from '../types';
 
 export type ApiClient = {
@@ -24,6 +27,8 @@ export type ApiClient = {
     triggerSync: () => Promise<{status: string; message: string}>;
     fetchServiceStatus: (service: string, env?: string) => Promise<Record<string, ClusterStatus>>;
     fetchReleasePRs: (service: string) => Promise<Record<string, number[]>>;
+    fetchPlugins: () => Promise<PluginStatus[]>;
+    invokePluginAction: (pluginId: string, actionId: string, payload?: PluginActionRequest) => Promise<PluginActionResult>;
 };
 
 export const API_BASE: string =
@@ -152,6 +157,28 @@ export function fetchReleasePRs(service: string): Promise<Record<string, number[
         .catch(() => ({}));
 }
 
+export function fetchPlugins(): Promise<PluginStatus[]> {
+    return fetch(`${API_BASE}/plugins`, {credentials: 'include'})
+        .then(res => (res.ok ? res.json() : []))
+        .catch(() => []);
+}
+
+export function invokePluginAction(
+    pluginId: string,
+    actionId: string,
+    payload: PluginActionRequest = {}
+): Promise<PluginActionResult> {
+    return request<PluginActionResult>(
+        `/plugins/${encodeURIComponent(pluginId)}/actions/${encodeURIComponent(actionId)}`,
+        `Plugin action ${pluginId}/${actionId} failed`,
+        {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        }
+    );
+}
+
 type AssertExtends<T extends U, U> = T;
 type _LiveApiCheck = AssertExtends<{
     API_BASE: typeof API_BASE;
@@ -167,4 +194,6 @@ type _LiveApiCheck = AssertExtends<{
     triggerSync: typeof triggerSync;
     fetchServiceStatus: typeof fetchServiceStatus;
     fetchReleasePRs: typeof fetchReleasePRs;
+    fetchPlugins: typeof fetchPlugins;
+    invokePluginAction: typeof invokePluginAction;
 }, ApiClient>;

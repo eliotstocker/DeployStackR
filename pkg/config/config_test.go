@@ -402,3 +402,49 @@ auth:
 		t.Fatalf("expected MCP_OAUTH_ENABLED=false override, got %+v", cfgEnvFalse.Auth)
 	}
 }
+
+func TestPluginsConfigEnvOverride(t *testing.T) {
+	helmJSON := `{
+		"defaults": {"max_memory_mb": 64, "timeout_seconds": 45},
+		"installed": {
+			"repo-inspector": {
+				"version": "v0.1.0",
+				"url": "https://github.com/eliotstocker/deploystackr-plugin-example/releases/download/{{ .version }}/repo-inspector.wasm"
+			},
+			"cve-scanner": {
+				"enabled": true,
+				"capabilities": {
+					"http_egress": {"allowed_hosts": ["api.osv.dev"], "max_requests_per_run": 10},
+					"mcp_tools": false
+				},
+				"config": {"severity": "HIGH"}
+			}
+		}
+	}`
+	t.Setenv("PLUGINS_CONFIG", helmJSON)
+	t.Setenv("PLUGINS_DIR", "/etc/deploystackr/plugins")
+
+	cfg, err := Parse([]byte("version: \"1\"\n"))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if cfg.Plugins == nil || cfg.Plugins.Dir != "/etc/deploystackr/plugins" {
+		t.Fatalf("expected PLUGINS_DIR set, got %+v", cfg.Plugins)
+	}
+	if cfg.Plugins.Defaults == nil || cfg.Plugins.Defaults.TimeoutSeconds != 45 {
+		t.Fatalf("expected defaults merged from PLUGINS_CONFIG, got %+v", cfg.Plugins.Defaults)
+	}
+	if cfg.Plugins.Installed["repo-inspector"] == nil {
+		t.Fatalf("expected repo-inspector entry present from PLUGINS_CONFIG")
+	}
+	cve := cfg.Plugins.Installed["cve-scanner"]
+	if cve == nil || cve.Capabilities == nil || cve.Capabilities.HTTPEgress == nil || len(cve.Capabilities.HTTPEgress.AllowedHosts) != 1 || cve.Capabilities.HTTPEgress.AllowedHosts[0] != "api.osv.dev" {
+		t.Fatalf("expected cve-scanner http_egress grant, got %+v", cve)
+	}
+	if cve.Capabilities.MCPTools == nil || *cve.Capabilities.MCPTools {
+		t.Fatalf("expected explicit mcp_tools=false preserved, got %+v", cve.Capabilities)
+	}
+	if cve.Config["severity"] != "HIGH" {
+		t.Fatalf("expected plugin config merged, got %+v", cve.Config)
+	}
+}

@@ -50,6 +50,35 @@ spec:
       serviceAccountName: {{ include "deploystackr.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and .Values.plugins.enabled (gt (len .Values.plugins.installed) 0) }}
+      initContainers:
+        - name: fetch-plugins
+          image: {{ .Values.plugins.fetcherImage | default "curlimages/curl:8.11.1" | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              mkdir -p {{ .Values.plugins.mountPath | default "/etc/deploystackr/plugins" | quote }}
+              {{- range $name, $cfg := .Values.plugins.installed }}
+              {{- if ne (toString $cfg.enabled) "false" }}
+              {{- $ver := $cfg.version | default "" }}
+              {{- $rawUrl := $cfg.url | default "" }}
+              {{- $resolvedUrl := $rawUrl | replace "{{ .version }}" $ver | replace "{{version}}" $ver }}
+              DEST={{ printf "%s/%s.wasm" ($.Values.plugins.mountPath | default "/etc/deploystackr/plugins") $name | quote }}
+              echo "Fetching plugin {{ $name }} ({{ $ver }})..."
+              curl -fsSL {{ $resolvedUrl | quote }} -o "$DEST"
+              {{- if $cfg.sha256 }}
+              echo {{ printf "%s  %s" $cfg.sha256 (printf "%s/%s.wasm" ($.Values.plugins.mountPath | default "/etc/deploystackr/plugins") $name) | quote }} | sha256sum -c -
+              {{- end }}
+              {{- end }}
+              {{- end }}
+          volumeMounts:
+            - name: plugins
+              mountPath: {{ .Values.plugins.mountPath | default "/etc/deploystackr/plugins" | quote }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
           securityContext:
@@ -86,6 +115,12 @@ spec:
             {{- if .Values.clusterStatus.enabled }}
             - name: CLUSTER_STATUS_ENABLED
               value: "true"
+            {{- end }}
+            {{- if and .Values.plugins.enabled (gt (len .Values.plugins.installed) 0) }}
+            - name: PLUGINS_DIR
+              value: {{ .Values.plugins.mountPath | default "/etc/deploystackr/plugins" | quote }}
+            - name: PLUGINS_CONFIG
+              value: {{ dict "defaults" (.Values.plugins.defaults | default dict) "installed" .Values.plugins.installed | toJson | quote }}
             {{- end }}
             {{- if $githubOAuthSecret }}
             - name: AUTH_PROVIDER
@@ -166,6 +201,11 @@ spec:
               mountPath: /etc/deploystackr/registry
               readOnly: true
             {{- end }}
+            {{- if and .Values.plugins.enabled (gt (len .Values.plugins.installed) 0) }}
+            - name: plugins
+              mountPath: {{ .Values.plugins.mountPath | default "/etc/deploystackr/plugins" | quote }}
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -199,6 +239,10 @@ spec:
           secret:
             secretName: {{ $registryAuthSecret }}
             defaultMode: 0400
+        {{- end }}
+        {{- if and .Values.plugins.enabled (gt (len .Values.plugins.installed) 0) }}
+        - name: plugins
+          emptyDir: {}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

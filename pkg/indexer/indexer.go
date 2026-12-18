@@ -23,10 +23,26 @@ import (
 
 // Indexer manages ephemeral clones and ingests Git history into the in-memory store.
 type Indexer struct {
-	cfg        *config.Config
-	store      *store.MemoryStore
-	scratchDir string
-	mu         sync.Mutex
+	cfg              *config.Config
+	store            *store.MemoryStore
+	scratchDir       string
+	mu               sync.Mutex
+	onConfigReload   func(*config.Config)
+	onServiceIndexed func(context.Context, string)
+}
+
+// SetOnConfigReload registers a hook invoked after in-repo .deploystackr.yaml changes are synced.
+func (idx *Indexer) SetOnConfigReload(fn func(*config.Config)) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	idx.onConfigReload = fn
+}
+
+// SetOnServiceIndexed registers a hook invoked after a service's environments are indexed.
+func (idx *Indexer) SetOnServiceIndexed(fn func(context.Context, string)) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	idx.onServiceIndexed = fn
 }
 
 // NewIndexer creates an Indexer instance with a designated scratch directory for bare clones.
@@ -58,6 +74,9 @@ func (idx *Indexer) ReindexAll(ctx context.Context) error {
 			if err := idx.indexEnvironment(ctx, svcName, envName, envCfg); err != nil {
 				log.Printf("[indexer] Warning: failed to index %s/%s: %v", svcName, envName, err)
 			}
+		}
+		if idx.onServiceIndexed != nil {
+			idx.onServiceIndexed(ctx, svcName)
 		}
 	}
 
@@ -165,6 +184,38 @@ func (idx *Indexer) discoverInRepoConfig(ctx context.Context) {
 	if len(inRepoCfg.EnvironmentPriority) > 0 {
 		idx.cfg.EnvironmentPriority = inRepoCfg.EnvironmentPriority
 	}
+
+	//apply non-privileged per-plugin config overrides from in-repo config without altering capabilities
+	if inRepoCfg.Plugins != nil && len(inRepoCfg.Plugins.Installed) > 0 && idx.cfg.Plugins != nil {
+		for pid, inEntry := range inRepoCfg.Plugins.Installed {
+			if inEntry == nil {
+				continue
+			}
+			if idx.cfg.Plugins.Installed == nil {
+				idx.cfg.Plugins.Installed = make(map[string]*config.PluginEntryConfig)
+			}
+			existing := idx.cfg.Plugins.Installed[pid]
+			if existing == nil {
+				existing = &config.PluginEntryConfig{}
+				idx.cfg.Plugins.Installed[pid] = existing
+			}
+			if inEntry.Enabled != nil {
+				existing.Enabled = inEntry.Enabled
+			}
+			if len(inEntry.Config) > 0 {
+				if existing.Config == nil {
+					existing.Config = make(map[string]any, len(inEntry.Config))
+				}
+				for k, v := range inEntry.Config {
+					existing.Config[k] = v
+				}
+			}
+		}
+	}
+
+	if idx.onConfigReload != nil {
+		idx.onConfigReload(idx.cfg)
+	}
 }
 
 // ReindexService re-indexes all environments for a single service.
@@ -183,6 +234,9 @@ func (idx *Indexer) ReindexService(ctx context.Context, serviceName string) erro
 		}
 	}
 	idx.refreshServiceVersions(ctx, serviceName, svcCfg)
+	if idx.onServiceIndexed != nil {
+		idx.onServiceIndexed(ctx, serviceName)
+	}
 	return nil
 }
 

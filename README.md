@@ -31,6 +31,7 @@ The lightweight GitOps promotion dashboard that kills the 6-tab release ritual. 
 * **1-Click Rollbacks:** Review the last 5 versions on any environment and revert with one click.
 * **Embeddable Widget:** Drop a compact promotion switch into Backstage, Notion, Confluence, or internal dashboards via `/embed/<service>`.
 * **Built-in MCP Server:** Streamable HTTP at `/mcp` (or `/api/mcp`) with OAuth 2.1 (CIMD) auto-login for GitHub and Google auth—or optional GitHub PAT—so AI agents can inspect promotion state and trigger promotions under your RBAC.
+* **WebAssembly Plugins:** Sandboxed pure-Go (`wazero`) Wasm plugins for read-only, per-plugin attributed model enrichment, declarative UI slots, live SSE updates, and opt-in MCP tools (see [Plugins](site/plugins.md) and [Plugin Authoring](site/plugin-authoring.md)).
 * **Single Self-Contained Binary:** Go binary with an embedded Svelte 5 UI. Zero Redis, zero database, zero runtime dependencies.
 
 ---

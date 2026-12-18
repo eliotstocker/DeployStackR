@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"deploystackr/pkg/deployer"
 	"deploystackr/pkg/git"
 	"deploystackr/pkg/indexer"
+	"deploystackr/pkg/plugin"
 	"deploystackr/pkg/store"
 	"deploystackr/pkg/version"
 	"deploystackr/web"
@@ -51,11 +53,24 @@ func main() {
 	port := flag.Int("port", defaultPort, "HTTP server port")
 	scratchDir := flag.String("scratch", getEnv("SCRATCH_DIR", filepath.Join(os.TempDir(), "deploystackr")), "Directory for bare clones and promotion checkouts")
 	pollInterval := flag.Duration("poll-interval", getDurationEnv("POLL_INTERVAL", 30*time.Minute), "Interval for periodic GitOps polling and reconciliation (e.g. 30m, 1h, 0 to disable)")
+	pluginsDir := flag.String("plugins-dir", getEnv("PLUGINS_DIR", ""), "Directory containing WebAssembly (.wasm) plugins")
+	validatePlugin := flag.String("validate-plugin", "", "Validate a .wasm plugin manifest in a zero-capability sandbox and exit")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Println(version.Version)
+		return
+	}
+
+	if *validatePlugin != "" {
+		manifest, err := plugin.ValidateWasmFile(context.Background(), *validatePlugin)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Plugin validation failed: %v\n", err)
+			os.Exit(1)
+		}
+		out, _ := json.MarshalIndent(manifest, "", "  ")
+		fmt.Println(string(out))
 		return
 	}
 
@@ -118,6 +133,36 @@ func main() {
 
 	deployerMgr := deployer.NewManager(cfg, memStore, idx, filepath.Join(*scratchDir, "promotions"))
 
+	effectivePluginsDir := *pluginsDir
+	if effectivePluginsDir == "" && cfg.Plugins != nil {
+		effectivePluginsDir = cfg.Plugins.Dir
+	}
+	if effectivePluginsDir == "" {
+		if fi, err := os.Stat("/etc/deploystackr/plugins"); err == nil && fi.IsDir() {
+			effectivePluginsDir = "/etc/deploystackr/plugins"
+		}
+	}
+	pluginMgr := plugin.NewManager(cfg, effectivePluginsDir, plugin.HostDeps{
+		Config:  cfg,
+		Indexer: idx,
+		Store:   memStore,
+	})
+	if err := pluginMgr.LoadAll(context.Background()); err != nil {
+		log.Printf("[plugins] Warning: plugin loading notice: %v", err)
+	}
+	idx.SetOnConfigReload(func(updated *config.Config) {
+		pluginMgr.ReloadConfig(context.Background(), updated)
+	})
+	idx.SetOnServiceIndexed(func(ctx context.Context, serviceName string) {
+		if svcCfg, ok := cfg.Services[serviceName]; ok && svcCfg != nil {
+			pluginMgr.TriggerServiceEnrichment(ctx, serviceName, map[string]any{
+				"service": serviceName,
+				"source":  svcCfg.Source,
+				"context": svcCfg.Context,
+			})
+		}
+	})
+
 	// Perform initial history indexing in background
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -156,7 +201,7 @@ func main() {
 	}
 
 	distFS := web.Dist()
-	srv := api.NewServer(cfg, memStore, idx, deployerMgr, distFS)
+	srv := api.NewServer(cfg, memStore, idx, deployerMgr, distFS, pluginMgr)
 
 	httpServer := &http.Server{
 		Addr:         fmt.Sprintf(":%d", *port),
@@ -186,6 +231,7 @@ func main() {
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		log.Printf("Server shutdown error: %v", err)
 	}
+	pluginMgr.Close(shutdownCtx)
 	log.Println("Server exited cleanly.")
 }
 

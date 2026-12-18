@@ -9,6 +9,10 @@
         EnvironmentView,
     } from '../types';
     import DiffViewer from './DiffViewer.svelte';
+    import PluginCell from './plugins/PluginCell.svelte';
+    import PluginDrawer from './plugins/PluginDrawer.svelte';
+    import PluginIcon from './plugins/PluginIcon.svelte';
+    import {pluginStore, entityKeyFor} from '../lib/plugins.svelte';
     import {
         getEnvBadgeClass,
         formatShortVersion,
@@ -123,6 +127,10 @@
 
     let openKebabVersion = $state<string | null>(null);
     let openDeployRowVersion = $state<string | null>(null);
+    let pluginVersionColumns = $derived(pluginStore.getSlots('releases.table.column'));
+    let pluginRowMenuSlots = $derived(pluginStore.getSlots('releases.row.menu'));
+    let pluginRowDrawerSlots = $derived(pluginStore.getSlots('releases.row.drawer'));
+    let totalColCount = $derived(6 + pluginVersionColumns.length);
 
     let sortedVersions = $derived.by(() => {
         if(versionSort === 'version') {
@@ -161,6 +169,7 @@
         if(service.service && service.service !== prevSvcName) {
             prevSvcName = service.service;
             closeDiff();
+            pluginStore.closeInlineDrawer();
             visibleCount = PAGE_SIZE;
             openKebabVersion = null;
             openDeployRowVersion = null;
@@ -707,6 +716,15 @@
                         <th class="th-commit"><span class="th-commit-full">Deploy Commit</span><span class="th-commit-short">Commit</span></th>
                         <th class="th-prs">Included PRs</th>
                         <th class="th-time">Published</th>
+                        {#each pluginVersionColumns as {plugin, slot}}
+                            <th
+                                class="th-plugin align-{slot.align || 'left'}"
+                                style={slot.width ? `width: ${slot.width}` : undefined}
+                                title={`Provided by ${plugin.name}`}
+                            >
+                                {slot.header || slot.label || plugin.name}
+                            </th>
+                        {/each}
                         <th class="th-actions">Actions</th>
                     </tr>
                 </thead>
@@ -719,6 +737,8 @@
                         {@const isExpanded = expandedDiffVersion === art.version}
                         {@const isHighlighted = hoveredEnv ? isEnvActiveOnVersion(hoveredEnv, art.version) : false}
                         {@const vPRs = releasePRs[art.version] || extractPRsFromText(art.changelog)}
+                        {@const mergedVerPlugins = pluginStore.mergePlugins('version', entityKeyFor('version', service.service, '', art.version), art.plugins)}
+                        {@const inlineDrawer = pluginStore.inlineVersionDrawer?.ctx.service === service.service && pluginStore.inlineVersionDrawer?.ctx.version === art.version ? pluginStore.inlineVersionDrawer : null}
 
                         <tr
                             class="table-row"
@@ -1035,6 +1055,25 @@
                                 {/if}
                             </td>
 
+                            {#each pluginVersionColumns as {plugin, slot}}
+                                <td class="td-plugin align-{slot.align || 'left'}">
+                                    <PluginCell
+                                        {plugin}
+                                        {slot}
+                                        plugins={mergedVerPlugins}
+                                        contextVars={{service: service.service, version: art.version}}
+                                        ctx={{
+                                            entityKind: 'version',
+                                            entityKey: entityKeyFor('version', service.service, '', art.version),
+                                            service: service.service,
+                                            version: art.version,
+                                            basePlugins: art.plugins,
+                                            inlineDrawerTarget: true
+                                        }}
+                                    />
+                                </td>
+                            {/each}
+
                             <td class="td-actions">
                                 <div class="actions-group">
                                     <div class="row-deploy-wrapper">
@@ -1195,6 +1234,32 @@
                                                         <span>Release Notes</span>
                                                     </button>
                                                 {/if}
+
+                                                {#if pluginRowMenuSlots.length > 0}
+                                                    <div class="kebab-divider"></div>
+                                                    {#each pluginRowMenuSlots as {plugin, slot}}
+                                                        <button
+                                                            class="kebab-item"
+                                                            type="button"
+                                                            title={`Provided by ${plugin.name}`}
+                                                            onclick={e => {
+                                                                e.stopPropagation();
+                                                                openKebabVersion = null;
+                                                                pluginStore.trigger(plugin, slot.on_click, {
+                                                                    entityKind: 'version',
+                                                                    entityKey: entityKeyFor('version', service.service, '', art.version),
+                                                                    service: service.service,
+                                                                    version: art.version,
+                                                                    basePlugins: art.plugins,
+                                                                    inlineDrawerTarget: true
+                                                                });
+                                                            }}
+                                                        >
+                                                            <PluginIcon name={slot.icon} size={14}/>
+                                                            <span>{slot.label || slot.title || plugin.name}</span>
+                                                        </button>
+                                                    {/each}
+                                                {/if}
                                             </div>
                                         {/if}
                                     </div>
@@ -1202,20 +1267,59 @@
                             </td>
                         </tr>
 
-                        {#if isExpanded}
+                        {#if isExpanded || inlineDrawer}
                             <tr class="diff-expand-row">
-                                <td colspan="6" class="diff-expand-cell">
+                                <td colspan={totalColCount} class="diff-expand-cell">
                                     <div class="diff-container-inline">
-                                        <DiffViewer
-                                            diff={diffData}
-                                            loading={loadingDiff}
-                                            environments={diffEnvironments}
-                                            selectedEnvironment={selectedDiffEnv}
-                                            targetVersion={art.version}
-                                            repoUrl={getContextRepoUrl(getServiceRepo(service))}
-                                            onSelectEnvironment={handleDiffEnvChange}
-                                            onClose={closeDiff}
-                                        />
+                                        {#if isExpanded}
+                                            <DiffViewer
+                                                diff={diffData}
+                                                loading={loadingDiff}
+                                                environments={diffEnvironments}
+                                                selectedEnvironment={selectedDiffEnv}
+                                                targetVersion={art.version}
+                                                serviceName={service.service}
+                                                repoUrl={getContextRepoUrl(getServiceRepo(service))}
+                                                onSelectEnvironment={handleDiffEnvChange}
+                                                onClose={closeDiff}
+                                            />
+                                        {/if}
+                                        {#if inlineDrawer}
+                                            <PluginDrawer
+                                                active={inlineDrawer}
+                                                mode="inline"
+                                                onClose={() => pluginStore.closeInlineDrawer()}
+                                            />
+                                        {/if}
+                                        {#if isExpanded && pluginRowDrawerSlots.length > 0}
+                                            {#each pluginRowDrawerSlots as {plugin, slot}}
+                                                {#if mergedVerPlugins[plugin.id]?.data}
+                                                    <PluginDrawer
+                                                        active={{
+                                                            plugin,
+                                                            viewId: slot.id,
+                                                            view: {
+                                                                presentation: 'drawer',
+                                                                title: slot.title || plugin.name,
+                                                                blocks: slot.blocks || []
+                                                            },
+                                                            ctx: {
+                                                                entityKind: 'version',
+                                                                entityKey: entityKeyFor('version', service.service, '', art.version),
+                                                                service: service.service,
+                                                                version: art.version,
+                                                                basePlugins: art.plugins,
+                                                                inlineDrawerTarget: true
+                                                            },
+                                                            loading: false,
+                                                            error: null
+                                                        }}
+                                                        mode="inline"
+                                                        onClose={closeDiff}
+                                                    />
+                                                {/if}
+                                            {/each}
+                                        {/if}
                                     </div>
                                 </td>
                             </tr>
@@ -1223,7 +1327,7 @@
                     {/each}
                     {#if hasMore}
                         <tr class="scroll-loader-row" use:sentinelAction>
-                            <td colspan="6">
+                            <td colspan={totalColCount}>
                                 <div class="scroll-loader-content">
                                     <span class="scroll-loader-spinner"></span>
                                     <span class="scroll-loader-text">Loading older versions ({visibleVersions.length} of {versions.length})...</span>
@@ -2750,6 +2854,22 @@
 
     .kebab-item:hover svg {
         opacity: 1;
+    }
+
+    .kebab-divider {
+        height: 1px;
+        margin: 0.2rem 0.4rem;
+        background: rgba(148, 163, 184, 0.22);
+    }
+
+    .th-plugin.align-center,
+    .td-plugin.align-center {
+        text-align: center;
+    }
+
+    .th-plugin.align-right,
+    .td-plugin.align-right {
+        text-align: right;
     }
 
     .diff-expand-row td {

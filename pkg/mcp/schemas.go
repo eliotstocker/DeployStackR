@@ -24,6 +24,10 @@ func (s *Server) registerTools() {
 						"type":        "string",
 						"description": "Optional case-insensitive substring filter matched against service slug, display_name, context_repo, or source repository.",
 					},
+					"include_plugins": map[string]any{
+						"type":        "boolean",
+						"description": "Include cached plugin enrichment data under 'plugins' for each service. Defaults to false.",
+					},
 				},
 			},
 			Annotations: &ToolAnnotations{
@@ -58,6 +62,10 @@ func (s *Server) registerTools() {
 					"include_history": map[string]any{
 						"type":        "boolean",
 						"description": "Include recent deployment history events (up to 10 per environment). Defaults to false.",
+					},
+					"include_plugins": map[string]any{
+						"type":        "boolean",
+						"description": "Include cached plugin enrichment data under 'plugins' for services and environments. Defaults to false.",
 					},
 				},
 			},

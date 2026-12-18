@@ -2,6 +2,8 @@
   import type { ServiceResponse, AuthUser } from '../types';
   import ServiceIcon from './ServiceIcon.svelte';
   import UserMenu from './UserMenu.svelte';
+  import PluginCell from './plugins/PluginCell.svelte';
+  import {pluginStore, entityKeyFor} from '../lib/plugins.svelte';
   import { formatShortVersion, getTopEnvStatus } from '../lib/envPriority';
 
   type Props = {
@@ -65,6 +67,14 @@
 
   let pendingPRCount = $derived(
     services.filter(s => getTopEnvStatus(s)?.pending_pr).length
+  );
+
+  let overviewStatsSlots = $derived(pluginStore.getSlots('overview.stats.card'));
+  let overviewTableColumns = $derived(pluginStore.getSlots('overview.table.column'));
+  let desktopGridTemplate = $derived(
+    overviewTableColumns.length > 0
+      ? `minmax(180px, 2.2fr) 130px minmax(110px, 1.4fr) minmax(110px, 1.4fr) 150px ${overviewTableColumns.map(({slot}) => slot.width || 'minmax(90px, 1fr)').join(' ')}`
+      : ''
   );
 </script>
 
@@ -206,6 +216,18 @@
         <span class="stat-label">Pending PRs</span>
         <span class="stat-value">{pendingPRCount}</span>
       </div>
+      {#each overviewStatsSlots as {plugin, slot}}
+        <div class="stat-card plugin-stat-card" title={`Provided by ${plugin.name}`}>
+          <span class="stat-label">{slot.label || slot.header || plugin.name}</span>
+          <span class="stat-value">
+            <PluginCell
+              {plugin}
+              {slot}
+              ctx={{entityKind: 'global', entityKey: 'global'}}
+            />
+          </span>
+        </div>
+      {/each}
     </div>
 
     <!-- Filter input on mobile if more than 3 services -->
@@ -230,12 +252,20 @@
     <!-- Table / Card List of Services -->
     <div class="overview-table-card">
       {#if !isMobile}
-        <div class="overview-table-header">
+        <div
+          class="overview-table-header"
+          style={desktopGridTemplate ? `grid-template-columns: ${desktopGridTemplate}` : undefined}
+        >
           <span class="col-service">Service</span>
           <span class="col-top-env">Top Priority Env</span>
           <span class="col-active">Active Version</span>
           <span class="col-latest">Latest Version</span>
           <span class="col-status">Release Delta</span>
+          {#each overviewTableColumns as {plugin, slot}}
+            <span class="col-plugin align-{slot.align || 'left'}" title={`Provided by ${plugin.name}`}>
+              {slot.header || slot.label || plugin.name}
+            </span>
+          {/each}
         </div>
       {/if}
 
@@ -247,9 +277,11 @@
         {:else}
           {#each filteredServices as svc}
             {@const status = getTopEnvStatus(svc)}
+            {@const svcPlugins = pluginStore.mergePlugins('service', entityKeyFor('service', svc.service), svc.plugins)}
             <button
               class="overview-row"
               class:mobile-row={isMobile}
+              style={!isMobile && desktopGridTemplate ? `grid-template-columns: ${desktopGridTemplate}` : undefined}
               onclick={() => onSelectService(svc.service)}
               type="button"
             >
@@ -384,6 +416,23 @@
                     <span class="text-muted">—</span>
                   {/if}
                 </div>
+
+                {#each overviewTableColumns as {plugin, slot}}
+                  <div class="col-plugin align-{slot.align || 'left'}">
+                    <PluginCell
+                      {plugin}
+                      {slot}
+                      plugins={svcPlugins}
+                      contextVars={{service: svc.service}}
+                      ctx={{
+                        entityKind: 'service',
+                        entityKey: entityKeyFor('service', svc.service),
+                        service: svc.service,
+                        basePlugins: svc.plugins
+                      }}
+                    />
+                  </div>
+                {/each}
               {/if}
             </button>
           {/each}
@@ -773,6 +822,17 @@
     display: flex;
     justify-content: flex-end;
     align-items: center;
+  }
+  .col-plugin {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+  .col-plugin.align-center {
+    justify-content: center;
+  }
+  .col-plugin.align-right {
+    justify-content: flex-end;
   }
 
   .overview-table-body {

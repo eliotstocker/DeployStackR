@@ -15,6 +15,7 @@ import (
 	"deploystackr/pkg/config"
 	"deploystackr/pkg/deployer"
 	"deploystackr/pkg/indexer"
+	"deploystackr/pkg/plugin"
 	"deploystackr/pkg/provider"
 	"deploystackr/pkg/store"
 	"deploystackr/pkg/version"
@@ -41,6 +42,7 @@ type Deps struct {
 	Auth           *auth.AuthManager
 	ClusterChecker func() *cluster.Checker
 	Enricher       *provider.ContextEnricher
+	Plugins        *plugin.Manager
 }
 
 type ToolAnnotations struct {
@@ -286,7 +288,7 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 				"protocolVersion": protoVer,
 				"capabilities": map[string]any{
 					"tools": map[string]any{
-						"listChanged": false,
+						"listChanged": s.deps.Plugins != nil,
 					},
 				},
 				"serverInfo": map[string]any{
@@ -327,7 +329,7 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 			JSONRPC: "2.0",
 			ID:      id,
 			Result: map[string]any{
-				"tools": s.tools,
+				"tools": s.allTools(),
 			},
 		}, true
 
@@ -344,25 +346,33 @@ func (s *Server) handleSingle(ctx context.Context, raw []byte) (*rpcResponse, bo
 			}, true
 		}
 
-		handler, ok := s.handlers[params.Name]
-		if !ok {
-			return &rpcResponse{
-				JSONRPC: "2.0",
-				ID:      id,
-				Error:   &rpcError{Code: -32602, Message: fmt.Sprintf("unknown tool: %s", params.Name)},
-			}, true
-		}
-
 		args := bytes.TrimSpace(params.Arguments)
 		if len(args) < 1 || bytes.Equal(args, []byte("null")) {
 			args = []byte("{}")
 		}
 
-		result := handler(ctx, args)
+		if handler, ok := s.handlers[params.Name]; ok {
+			result := handler(ctx, args)
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      id,
+				Result:  result,
+			}, true
+		}
+
+		if binding, ok := s.findPluginTool(params.Name); ok {
+			result := s.callPluginTool(ctx, binding, args)
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      id,
+				Result:  result,
+			}, true
+		}
+
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      id,
-			Result:  result,
+			Error:   &rpcError{Code: -32602, Message: fmt.Sprintf("unknown tool: %s", params.Name)},
 		}, true
 
 	default:

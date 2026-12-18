@@ -9,6 +9,9 @@
     import AuraBackground from './components/AuraBackground.svelte';
     import LoginView from './components/LoginView.svelte';
     import EmbedWidget from './components/EmbedWidget.svelte';
+    import PluginModal from './components/plugins/PluginModal.svelte';
+    import PluginDrawer from './components/plugins/PluginDrawer.svelte';
+    import {pluginStore} from './lib/plugins.svelte';
 
     const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -348,6 +351,7 @@
 
         checkAuth().then(isAuthed => {
             if(isAuthed) {
+                pluginStore.init();
                 loadData();
             }
         });
@@ -371,6 +375,7 @@
             window.removeEventListener('popstate', handlePopState);
             mediaQuery.removeEventListener('change', handleSystemChange);
             clearInterval(interval);
+            pluginStore.disconnect();
         };
     });
 
@@ -400,6 +405,7 @@
                 console.error(e);
             })
             .finally(() => {
+                pluginStore.disconnect();
                 currentUser = null;
                 services = [];
                 selectedServiceName = '';
@@ -424,7 +430,12 @@
       <p class="state-msg">Checking authentication...</p>
     </div>
   {:else if !currentUser}
-    <LoginView onLoginSuccess={() => checkAuth().then(() => loadData())} />
+    <LoginView onLoginSuccess={() => checkAuth().then(ok => {
+        if(ok) {
+            pluginStore.init();
+            loadData();
+        }
+    })} />
   {:else}
     <div class="app-viewport">
     {#if loading && services.length === 0}
@@ -538,6 +549,21 @@
         onClose={handleCloseModal}
         onSuccess={loadData}
       />
+    {/if}
+
+    {#if pluginStore.activeView}
+      {#if pluginStore.activeView.view.presentation === 'drawer'}
+        <PluginDrawer
+          active={pluginStore.activeView}
+          mode="overlay"
+          onClose={() => pluginStore.closeView()}
+        />
+      {:else}
+        <PluginModal
+          active={pluginStore.activeView}
+          onClose={() => pluginStore.closeView()}
+        />
+      {/if}
     {/if}
     </div>
   {/if}

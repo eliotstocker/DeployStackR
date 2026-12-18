@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deploystac.kr/schemas/plugin/v1/manifest.schema.json",
+  "title": "DeployStackr Plugin Manifest (v1)",
+  "type": "object",
+  "required": ["api_version", "id", "name", "version"],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "type": "string",
+      "const": "deploystackr.plugin/v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Unique DNS-safe plugin slug used as the key under model.plugins[id]."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "min_host_version": {
+      "type": "string"
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+      },
+      "description": "Plugin IDs that must run before this plugin during enrichment waves."
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "git_read": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repos": {
+              "type": "array",
+              "items": { "type": "string", "enum": ["context", "gitops"] }
+            },
+            "max_file_bytes": { "type": "integer", "minimum": 1024 }
+          }
+        },
+        "upstream_read": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "oci_metadata": { "type": "boolean" },
+            "releases": { "type": "boolean" }
+          }
+        },
+        "http_egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowed_hosts": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "max_requests_per_run": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "mcp_tools": { "type": "boolean" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_memory_mb": { "type": "integer", "minimum": 1 },
+        "timeout_seconds": { "type": "integer", "minimum": 1 },
+        "max_concurrency": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["event"],
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": ["service.indexed", "versions.loaded", "diff.computed"]
+          }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "service", "environment", "version"]
+          },
+          "required_permission": {
+            "type": "string",
+            "enum": ["read", "deploy"]
+          },
+          "expose_mcp": { "type": "boolean" },
+          "input_schema": { "type": "object" }
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "views": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/UIView" }
+        },
+        "slots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UISlot" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "StyleMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "UICondition": {
+      "type": "object",
+      "required": ["ptr"],
+      "additionalProperties": false,
+      "properties": {
+        "ptr": { "type": "string" },
+        "eq": {},
+        "neq": {},
+        "gt": { "type": "number" },
+        "gte": { "type": "number" },
+        "lt": { "type": "number" },
+        "lte": { "type": "number" },
+        "exists": { "type": "boolean" },
+        "in": { "type": "array" },
+        "and": { "$ref": "#/$defs/UICondition" },
+        "or": { "$ref": "#/$defs/UICondition" }
+      }
+    },
+    "UIRule": {
+      "type": "object",
+      "required": ["when"],
+      "additionalProperties": false,
+      "properties": {
+        "when": { "$ref": "#/$defs/UICondition" },
+        "tone": { "type": "string", "enum": ["neutral", "info", "success", "warning", "danger"] },
+        "text": { "type": "string" },
+        "style": { "$ref": "#/$defs/StyleMap" }
+      }
+    },
+    "UIActionTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "open_view": { "type": "string" },
+        "invoke_action": { "type": "string" },
+        "params": { "type": "object" },
+        "confirm": { "type": "string" }
+      }
+    },
+    "UIBlockItem": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string" },
+        "bind": { "type": "string" },
+        "template": { "type": "string" },
+        "render": { "type": "string", "enum": ["text", "badge", "metric", "link", "progress"] },
+        "href_bind": { "type": "string" },
+        "tone": { "type": "string" },
+        "style": { "$ref": "#/$defs/StyleMap" },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/UIRule" } }
+      }
+    },
+    "UITableColumn": {
+      "type": "object",
+      "required": ["header"],
+      "additionalProperties": false,
+      "properties": {
+        "header": { "type": "string" },
+        "bind": { "type": "string" },
+        "template": { "type": "string" },
+        "render": { "type": "string", "enum": ["text", "badge", "metric", "link", "progress"] },
+        "href_bind": { "type": "string" },
+        "align": { "type": "string", "enum": ["left", "center", "right"] },
+        "width": { "type": "string" },
+        "style": { "$ref": "#/$defs/StyleMap" },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/UIRule" } }
+      }
+    },
+    "UIBlock": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "heading",
+            "text",
+            "markdown",
+            "kv_list",
+            "stat_grid",
+            "table",
+            "alert",
+            "code",
+            "progress",
+            "action_bar",
+            "empty"
+          ]
+        },
+        "title": { "type": "string" },
+        "text": { "type": "string" },
+        "bind": { "type": "string" },
+        "template": { "type": "string" },
+        "tone": { "type": "string" },
+        "style": { "$ref": "#/$defs/StyleMap" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/UIBlockItem" } },
+        "columns": { "type": "array", "items": { "$ref": "#/$defs/UITableColumn" } },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label"],
+            "additionalProperties": false,
+            "properties": {
+              "label": { "type": "string" },
+              "icon": { "type": "string" },
+              "tone": { "type": "string" },
+              "on_click": { "$ref": "#/$defs/UIActionTrigger" }
+            }
+          }
+        },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/UIRule" } }
+      }
+    },
+    "UIView": {
+      "type": "object",
+      "required": ["presentation", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "presentation": { "type": "string", "enum": ["modal", "drawer"] },
+        "title": { "type": "string" },
+        "load_action": { "type": "string" },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/UIBlock" } }
+      }
+    },
+    "UISlot": {
+      "type": "object",
+      "required": ["id", "slot"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "slot": {
+          "type": "string",
+          "enum": [
+            "overview.stats.card",
+            "overview.table.column",
+            "service.header.action",
+            "service.meta.pill",
+            "service.section",
+            "environment.card.badge",
+            "environment.card.menu",
+            "releases.table.column",
+            "releases.row.menu",
+            "releases.row.drawer",
+            "diff.panel"
+          ]
+        },
+        "header": { "type": "string" },
+        "label": { "type": "string" },
+        "title": { "type": "string" },
+        "icon": { "type": "string" },
+        "position": { "type": "string", "enum": ["after_environments", "after_releases"] },
+        "align": { "type": "string", "enum": ["left", "center", "right"] },
+        "width": { "type": "string" },
+        "bind": { "type": "string" },
+        "template": { "type": "string" },
+        "empty": { "type": "string" },
+        "render": { "type": "string", "enum": ["text", "badge", "metric", "link", "progress"] },
+        "href_bind": { "type": "string" },
+        "tone": { "type": "string" },
+        "style": { "$ref": "#/$defs/StyleMap" },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/UIRule" } },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/UIBlock" } },
+        "on_click": { "$ref": "#/$defs/UIActionTrigger" }
+      }
+    }
+  }
+}

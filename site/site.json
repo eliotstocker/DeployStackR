@@ -15,6 +15,7 @@
     { "label": "Philosophy", "href": "/#philosophy" },
     { "label": "Deploy", "href": "deploy.html" },
     { "label": "Examples", "href": "examples.html" },
+    { "label": "Plugins", "href": "plugins.html" },
     { "label": "Live Demo", "href": "/demo/" },
     { "label": "MCP", "href": "/#mcp" },
     { "label": "GitHub", "href": "https://github.com/eliotstocker/deploystackr", "primary": true }

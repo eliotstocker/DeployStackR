@@ -16,16 +16,18 @@ import (
 	"time"
 
 	"deploystackr/pkg/config"
+	"deploystackr/pkg/ext"
 )
 
 // VersionInfo represents an available deployable version candidate.
 type VersionInfo struct {
-	Version     string     `json:"version"`
-	Digest      string     `json:"digest,omitempty"`
-	ReleasedAt  *time.Time `json:"released_at,omitempty"`
-	Prerelease  bool       `json:"prerelease"`
-	Description string     `json:"description,omitempty"`
-	Changelog   string     `json:"changelog,omitempty"`
+	Version     string        `json:"version"`
+	Digest      string        `json:"digest,omitempty"`
+	ReleasedAt  *time.Time    `json:"released_at,omitempty"`
+	Prerelease  bool          `json:"prerelease"`
+	Description string        `json:"description,omitempty"`
+	Changelog   string        `json:"changelog,omitempty"`
+	Plugins     ext.PluginMap `json:"plugins,omitempty"`
 }
 
 // Provider discovers deployable versions from upstream registries or repositories.

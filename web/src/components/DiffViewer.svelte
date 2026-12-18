@@ -1,6 +1,8 @@
 <script lang="ts">
     import type {ChangelogDiff} from '../types';
     import {formatRelative, getInitials} from '../lib/format';
+    import PluginSectionList from './plugins/PluginSectionList.svelte';
+    import {pluginStore, entityKeyFor} from '../lib/plugins.svelte';
 
     export type DiffEnvOption = {
         name: string;
@@ -13,6 +15,7 @@
         environments?: DiffEnvOption[];
         selectedEnvironment?: string;
         targetVersion?: string;
+        serviceName?: string;
         repoUrl?: string;
         onSelectEnvironment?: (envName: string) => void;
         onClose?: () => void;
@@ -24,6 +27,7 @@
         environments = [],
         selectedEnvironment = '',
         targetVersion = '',
+        serviceName = '',
         repoUrl = '',
         onSelectEnvironment,
         onClose,
@@ -267,6 +271,24 @@
         </div>
       </div>
     </div>
+  {/if}
+
+  {#if diff}
+    {@const diffKey = entityKeyFor('diff', serviceName, '', diff.from_version, diff.to_version)}
+    {@const mergedDiffPlugins = pluginStore.mergePlugins('diff', diffKey, diff.plugins)}
+    <PluginSectionList
+      slotName="diff.panel"
+      plugins={mergedDiffPlugins}
+      contextVars={{service: serviceName, environment: selectedEnvironment, version: diff.to_version}}
+      ctx={{
+        entityKind: 'diff',
+        entityKey: diffKey,
+        service: serviceName,
+        environment: selectedEnvironment,
+        version: diff.to_version,
+        basePlugins: diff.plugins
+      }}
+    />
   {/if}
 </div>
 
