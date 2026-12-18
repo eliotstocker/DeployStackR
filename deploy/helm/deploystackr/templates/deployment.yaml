@@ -63,6 +63,7 @@ spec:
             - |
               mkdir -p {{ .Values.plugins.mountPath | default "/etc/deploystackr/plugins" | quote }}
               {{- range $name, $cfg := .Values.plugins.installed }}
+              {{- if ne (toString $cfg.enabled) "false" }}
               {{- $ver := $cfg.version | default "" }}
               {{- $rawUrl := $cfg.url | default "" }}
               {{- $resolvedUrl := $rawUrl | replace "{{ .version }}" $ver | replace "{{version}}" $ver }}
@@ -71,6 +72,7 @@ spec:
               curl -fsSL {{ $resolvedUrl | quote }} -o "$DEST"
               {{- if $cfg.sha256 }}
               echo {{ printf "%s  %s" $cfg.sha256 (printf "%s/%s.wasm" ($.Values.plugins.mountPath | default "/etc/deploystackr/plugins") $name) | quote }} | sha256sum -c -
+              {{- end }}
               {{- end }}
               {{- end }}
           volumeMounts:
@@ -117,6 +119,8 @@ spec:
             {{- if and .Values.plugins.enabled (gt (len .Values.plugins.installed) 0) }}
             - name: PLUGINS_DIR
               value: {{ .Values.plugins.mountPath | default "/etc/deploystackr/plugins" | quote }}
+            - name: PLUGINS_CONFIG
+              value: {{ dict "defaults" (.Values.plugins.defaults | default dict) "installed" .Values.plugins.installed | toJson | quote }}
             {{- end }}
             {{- if $githubOAuthSecret }}
             - name: AUTH_PROVIDER

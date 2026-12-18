@@ -860,3 +860,77 @@ func TestPluginHostHTTPCache(t *testing.T) {
 		t.Fatalf("expected 500 responses never cached (status=%d cached2=%v hits=%d)", errOut1.Status, errOut2.Cached, hits)
 	}
 }
+
+func TestResolveGrantedCapabilitiesOptionA(t *testing.T) {
+	declared := CapabilitySpec{
+		GitRead: &GitReadCap{
+			Repos:        []string{"context", "gitops"},
+			MaxFileBytes: 512 * 1024,
+		},
+		UpstreamRead: &UpstreamReadCap{
+			OCIMetadata: true,
+			Releases:    true,
+		},
+		HTTPEgress: &HTTPEgressCap{
+			AllowedHosts:      []string{"api.osv.dev", "evil.example"},
+			MaxRequestsPerRun: 10,
+		},
+		MCPTools: true,
+	}
+
+	//1. With nil entry (no config entry at all): read-only caps are auto-granted, http_egress stays denied
+	auto := ResolveGrantedCapabilities(declared, nil)
+	if auto.GitRead == nil || len(auto.GitRead.Repos) != 2 || auto.GitRead.MaxFileBytes != 512*1024 {
+		t.Fatalf("expected auto-granted git_read, got %+v", auto.GitRead)
+	}
+	if auto.UpstreamRead == nil || !auto.UpstreamRead.OCIMetadata || !auto.UpstreamRead.Releases {
+		t.Fatalf("expected auto-granted upstream_read, got %+v", auto.UpstreamRead)
+	}
+	if !auto.MCPTools {
+		t.Fatal("expected auto-granted mcp_tools")
+	}
+	if auto.HTTPEgress != nil {
+		t.Fatalf("expected http_egress denied without explicit grant, got %+v", auto.HTTPEgress)
+	}
+
+	//2. Explicit overrides narrow or revoke auto-granted caps, and grant http_egress intersection
+	falseVal := false
+	override := &config.PluginEntryConfig{
+		Capabilities: &config.PluginCapabilityGrants{
+			GitRead: &config.PluginGitReadGrant{
+				Repos:        []string{"context"},
+				MaxFileBytes: 128 * 1024,
+			},
+			UpstreamRead: &config.PluginUpstreamReadGrant{
+				OCIMetadata: &falseVal,
+			},
+			HTTPEgress: &config.PluginHTTPEgressGrant{
+				AllowedHosts: []string{"api.osv.dev", "other.example"},
+			},
+			MCPTools: &falseVal,
+		},
+	}
+	custom := ResolveGrantedCapabilities(declared, override)
+	if custom.GitRead == nil || len(custom.GitRead.Repos) != 1 || custom.GitRead.Repos[0] != "context" || custom.GitRead.MaxFileBytes != 128*1024 {
+		t.Fatalf("expected narrowed git_read, got %+v", custom.GitRead)
+	}
+	if custom.UpstreamRead == nil || custom.UpstreamRead.OCIMetadata || !custom.UpstreamRead.Releases {
+		t.Fatalf("expected oci_metadata revoked while releases stays true, got %+v", custom.UpstreamRead)
+	}
+	if custom.MCPTools {
+		t.Fatal("expected mcp_tools revoked by explicit false")
+	}
+	if custom.HTTPEgress == nil || len(custom.HTTPEgress.AllowedHosts) != 1 || custom.HTTPEgress.AllowedHosts[0] != "api.osv.dev" {
+		t.Fatalf("expected intersected http_egress grant, got %+v", custom.HTTPEgress)
+	}
+
+	//3. Explicit empty repos: [] revokes git_read cleanly
+	revokedGit := ResolveGrantedCapabilities(declared, &config.PluginEntryConfig{
+		Capabilities: &config.PluginCapabilityGrants{
+			GitRead: &config.PluginGitReadGrant{Repos: []string{}},
+		},
+	})
+	if revokedGit.GitRead != nil {
+		t.Fatalf("expected git_read revoked with empty repos slice, got %+v", revokedGit.GitRead)
+	}
+}

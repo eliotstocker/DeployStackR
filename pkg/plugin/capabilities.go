@@ -46,32 +46,44 @@ type HostDeps struct {
 	HTTPClient *http.Client
 }
 
-// ResolveGrantedCapabilities computes the effective least-privilege intersection of manifest and server grants.
+// ResolveGrantedCapabilities computes the effective capability set: read-only capabilities
+// (git_read, upstream_read, mcp_tools) are auto-granted from the manifest unless explicitly
+// narrowed or revoked in server config, while http_egress always requires an explicit allowlist.
 func ResolveGrantedCapabilities(declared CapabilitySpec, entry *config.PluginEntryConfig) CapabilitySpec {
 	var out CapabilitySpec
-	if entry == nil || entry.Capabilities == nil {
-		return out
+	var g *config.PluginCapabilityGrants
+	if entry != nil {
+		g = entry.Capabilities
 	}
-	g := entry.Capabilities
 
-	if declared.GitRead != nil && g.GitRead != nil && len(g.GitRead.Repos) > 0 {
+	if declared.GitRead != nil && len(declared.GitRead.Repos) > 0 {
 		declSet := make(map[string]bool, len(declared.GitRead.Repos))
+		var defaultAllowed []string
 		for _, r := range declared.GitRead.Repos {
-			declSet[strings.TrimSpace(r)] = true
-		}
-		var allowed []string
-		for _, r := range g.GitRead.Repos {
 			scope := strings.TrimSpace(r)
-			if declSet[scope] && (scope == "context" || scope == "gitops") {
-				allowed = append(allowed, scope)
+			if (scope == "context" || scope == "gitops") && !declSet[scope] {
+				declSet[scope] = true
+				defaultAllowed = append(defaultAllowed, scope)
 			}
 		}
+
+		allowed := defaultAllowed
+		if g != nil && g.GitRead != nil && g.GitRead.Repos != nil {
+			allowed = nil
+			for _, r := range g.GitRead.Repos {
+				scope := strings.TrimSpace(r)
+				if declSet[scope] {
+					allowed = append(allowed, scope)
+				}
+			}
+		}
+
 		if len(allowed) > 0 {
 			maxBytes := declared.GitRead.MaxFileBytes
-			if maxBytes <= 0 {
+			if maxBytes <= 0 || maxBytes > defaultGitMaxFileBytes {
 				maxBytes = defaultGitMaxFileBytes
 			}
-			if g.GitRead.MaxFileBytes > 0 && g.GitRead.MaxFileBytes < maxBytes {
+			if g != nil && g.GitRead != nil && g.GitRead.MaxFileBytes > 0 && g.GitRead.MaxFileBytes < maxBytes {
 				maxBytes = g.GitRead.MaxFileBytes
 			}
 			out.GitRead = &GitReadCap{
@@ -81,9 +93,17 @@ func ResolveGrantedCapabilities(declared CapabilitySpec, entry *config.PluginEnt
 		}
 	}
 
-	if declared.UpstreamRead != nil && g.UpstreamRead != nil {
-		oci := declared.UpstreamRead.OCIMetadata && g.UpstreamRead.OCIMetadata != nil && *g.UpstreamRead.OCIMetadata
-		rel := declared.UpstreamRead.Releases && g.UpstreamRead.Releases != nil && *g.UpstreamRead.Releases
+	if declared.UpstreamRead != nil {
+		oci := declared.UpstreamRead.OCIMetadata
+		rel := declared.UpstreamRead.Releases
+		if g != nil && g.UpstreamRead != nil {
+			if g.UpstreamRead.OCIMetadata != nil {
+				oci = oci && *g.UpstreamRead.OCIMetadata
+			}
+			if g.UpstreamRead.Releases != nil {
+				rel = rel && *g.UpstreamRead.Releases
+			}
+		}
 		if oci || rel {
 			out.UpstreamRead = &UpstreamReadCap{
 				OCIMetadata: oci,
@@ -92,7 +112,7 @@ func ResolveGrantedCapabilities(declared CapabilitySpec, entry *config.PluginEnt
 		}
 	}
 
-	if declared.HTTPEgress != nil && g.HTTPEgress != nil && len(g.HTTPEgress.AllowedHosts) > 0 {
+	if declared.HTTPEgress != nil && g != nil && g.HTTPEgress != nil && len(g.HTTPEgress.AllowedHosts) > 0 {
 		declHosts := make(map[string]bool, len(declared.HTTPEgress.AllowedHosts))
 		for _, h := range declared.HTTPEgress.AllowedHosts {
 			declHosts[strings.ToLower(strings.TrimSpace(h))] = true
@@ -119,8 +139,12 @@ func ResolveGrantedCapabilities(declared CapabilitySpec, entry *config.PluginEnt
 		}
 	}
 
-	if declared.MCPTools && g.MCPTools != nil && *g.MCPTools {
-		out.MCPTools = true
+	if declared.MCPTools {
+		if g != nil && g.MCPTools != nil {
+			out.MCPTools = *g.MCPTools
+		} else {
+			out.MCPTools = true
+		}
 	}
 
 	return out

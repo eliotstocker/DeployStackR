@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"sort"
@@ -625,10 +626,124 @@ func (cfg *Config) ApplyEnvOverrides() {
 		}
 	}
 
+	if rawPlugins := strings.TrimSpace(ReadSecretOrEnv("PLUGINS_CONFIG", "PLUGINS_CONFIG_FILE")); rawPlugins != "" {
+		var envPlugins PluginsConfig
+		if err := yaml.Unmarshal([]byte(rawPlugins), &envPlugins); err != nil {
+			log.Printf("[config] Warning: failed to parse PLUGINS_CONFIG: %v", err)
+		} else {
+			if cfg.Plugins == nil {
+				cfg.Plugins = &PluginsConfig{}
+			}
+			mergePluginsConfig(cfg.Plugins, &envPlugins)
+		}
+	}
+
 	if pluginsDir := strings.TrimSpace(os.Getenv("PLUGINS_DIR")); pluginsDir != "" {
 		if cfg.Plugins == nil {
 			cfg.Plugins = &PluginsConfig{}
 		}
 		cfg.Plugins.Dir = pluginsDir
+	}
+}
+
+func mergePluginsConfig(dst, src *PluginsConfig) {
+	if dst == nil || src == nil {
+		return
+	}
+	if dir := strings.TrimSpace(src.Dir); dir != "" {
+		dst.Dir = dir
+	}
+	if src.Defaults != nil {
+		if dst.Defaults == nil {
+			dst.Defaults = &PluginDefaults{}
+		}
+		if src.Defaults.MaxMemoryMB > 0 {
+			dst.Defaults.MaxMemoryMB = src.Defaults.MaxMemoryMB
+		}
+		if src.Defaults.TimeoutSeconds > 0 {
+			dst.Defaults.TimeoutSeconds = src.Defaults.TimeoutSeconds
+		}
+		if src.Defaults.MaxConcurrency > 0 {
+			dst.Defaults.MaxConcurrency = src.Defaults.MaxConcurrency
+		}
+	}
+	if len(src.Installed) > 0 {
+		if dst.Installed == nil {
+			dst.Installed = make(map[string]*PluginEntryConfig, len(src.Installed))
+		}
+		for id, srcEntry := range src.Installed {
+			if srcEntry == nil {
+				continue
+			}
+			dstEntry := dst.Installed[id]
+			if dstEntry == nil {
+				dstEntry = &PluginEntryConfig{}
+				dst.Installed[id] = dstEntry
+			}
+			if srcEntry.Enabled != nil {
+				v := *srcEntry.Enabled
+				dstEntry.Enabled = &v
+			}
+			if srcEntry.Capabilities != nil {
+				if dstEntry.Capabilities == nil {
+					dstEntry.Capabilities = &PluginCapabilityGrants{}
+				}
+				mergeCapabilityGrants(dstEntry.Capabilities, srcEntry.Capabilities)
+			}
+			if len(srcEntry.Config) > 0 {
+				if dstEntry.Config == nil {
+					dstEntry.Config = make(map[string]any, len(srcEntry.Config))
+				}
+				for k, v := range srcEntry.Config {
+					dstEntry.Config[k] = v
+				}
+			}
+		}
+	}
+}
+
+func mergeCapabilityGrants(dst, src *PluginCapabilityGrants) {
+	if src.GitRead != nil {
+		if dst.GitRead == nil {
+			dst.GitRead = &PluginGitReadGrant{}
+		}
+		if src.GitRead.Repos != nil {
+			repos := make([]string, len(src.GitRead.Repos))
+			copy(repos, src.GitRead.Repos)
+			dst.GitRead.Repos = repos
+		}
+		if src.GitRead.MaxFileBytes > 0 {
+			dst.GitRead.MaxFileBytes = src.GitRead.MaxFileBytes
+		}
+	}
+	if src.UpstreamRead != nil {
+		if dst.UpstreamRead == nil {
+			dst.UpstreamRead = &PluginUpstreamReadGrant{}
+		}
+		if src.UpstreamRead.OCIMetadata != nil {
+			v := *src.UpstreamRead.OCIMetadata
+			dst.UpstreamRead.OCIMetadata = &v
+		}
+		if src.UpstreamRead.Releases != nil {
+			v := *src.UpstreamRead.Releases
+			dst.UpstreamRead.Releases = &v
+		}
+	}
+	if src.HTTPEgress != nil {
+		if dst.HTTPEgress == nil {
+			dst.HTTPEgress = &PluginHTTPEgressGrant{}
+		}
+		if src.HTTPEgress.AllowedHosts != nil {
+			hosts := make([]string, len(src.HTTPEgress.AllowedHosts))
+			copy(hosts, src.HTTPEgress.AllowedHosts)
+			dst.HTTPEgress.AllowedHosts = hosts
+		}
+		if src.HTTPEgress.MaxRequestsPerRun > 0 {
+			dst.HTTPEgress.MaxRequestsPerRun = src.HTTPEgress.MaxRequestsPerRun
+		}
+	}
+	if src.MCPTools != nil {
+		v := *src.MCPTools
+		dst.MCPTools = &v
 	}
 }

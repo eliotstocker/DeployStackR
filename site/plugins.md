@@ -12,7 +12,7 @@ DeployStackr supports language-agnostic **WebAssembly (Wasm)** plugins executed 
 ## Core Guarantees
 
 1. **Read-Only, Namespaced Enrichment:** Plugins never mutate core DeployStackr fields (`active_version`, `target_file`, `commits`, etc.) or other plugins' data. Every plugin's output lives exclusively under `plugins.<plugin_id>` on the enriched model (`ServiceResponse`, `EnvironmentView`, `VersionInfo`, `DeploymentEvent`, `ChangelogDiff`).
-2. **Least-Privilege Capability Grants:** Plugins run with zero filesystem mounts and zero host credentials. Access to `git_read` (`context` / `gitops` bare clones), `upstream_read`, allowlisted `http_egress` (with private/metadata IP SSRF protection), and `mcp_tools` must be explicitly granted in server `config.yaml`.
+2. **Least-Privilege Capability Grants:** Plugins run with zero filesystem mounts and zero host credentials. Read-only capabilities (`git_read`, `upstream_read`, `mcp_tools`) declared in a plugin's manifest are auto-granted for installed plugins in `PLUGINS_DIR` (and can be narrowed or revoked anytime), while outbound `http_egress` (with private/metadata IP SSRF protection) always requires an explicit `allowed_hosts` grant in Helm `values.yaml`, `PLUGINS_CONFIG`, or server `config.yaml`.
 3. **Fault & Resource Isolation:** Each plugin runs with strict memory page caps, execution timeouts, and concurrency limits. A trap, panic, or OOM inside one plugin never crashes the server or affects other plugins.
 
 ---
@@ -23,11 +23,11 @@ Pass `-plugins-dir` (or set `PLUGINS_DIR`) pointing to a directory of `*.wasm` f
 
 ```bash
 deploystackr \
-  -config config.yaml \
+  -gitops https://github.com/org/gitops.git \
   -plugins-dir ./plugins
 ```
 
-In `config.yaml`, grant capabilities and optional plugin settings:
+Read-only capabilities (`git_read`, `upstream_read`, `mcp_tools`) are auto-granted from each installed plugin's manifest. To grant outbound `http_egress`, narrow/revoke auto-granted capabilities, or pass global plugin settings without a `config.yaml`, set the `PLUGINS_CONFIG` env var (JSON/YAML), or add a `plugins:` block to `config.yaml`:
 
 ```yaml
 plugins:
@@ -40,13 +40,10 @@ plugins:
     sbom-cve:
       enabled: true
       capabilities:
-        git_read:
-          repos: ["context"]
-          max_file_bytes: 2097152
         http_egress:
           allowed_hosts: ["api.osv.dev"]
           max_requests_per_run: 20
-        mcp_tools: true
+        # Optional: narrow/revoke auto-granted defaults (e.g. mcp_tools: false)
       config:
         fail_severity: "high"
 ```
@@ -67,7 +64,7 @@ services:
 
 ## Kubernetes (Helm Init Container + Dogfooding)
 
-In Kubernetes, configure public release `.wasm` downloads in the Helm chart `values.yaml`. An init container fetches each plugin into a shared `emptyDir` mounted read-only into DeployStackr:
+In Kubernetes, configure plugins directly in the Helm chart `values.yaml`. An init container fetches each `.wasm` release binary into a shared `emptyDir` mounted read-only into DeployStackr, and the chart serializes `plugins.defaults` + `plugins.installed` into `PLUGINS_CONFIG` automatically (no `config.yaml` required):
 
 ```yaml
 plugins:
@@ -75,10 +72,18 @@ plugins:
   mountPath: /etc/deploystackr/plugins
   fetcherImage: curlimages/curl:8.11.1
   installed:
+    repo-inspector:
+      version: "v0.1.0"
+      url: "https://github.com/eliotstocker/deploystackr-plugin-example/releases/download/{{ .version }}/repo-inspector.wasm"
     sbom-cve:
       version: "v1.0.0"
       url: "https://github.com/org/deploystackr-plugin-sbom/releases/download/{{ .version }}/sbom-cve.wasm"
       sha256: "..." # optional SHA-256 verification
+      capabilities:
+        http_egress:
+          allowed_hosts: ["api.osv.dev"]
+      config:
+        fail_severity: "high"
 ```
 
 Because `plugins.installed` is a keyed map with a dedicated `version` field, you can point DeployStackr itself at your Helm `values.yaml` in `.deploystackr.yaml` to trigger audited promotions for plugin versions:

@@ -146,6 +146,20 @@ func TestMCPPluginToolsListAndCall(t *testing.T) {
 	if toolPayload.Status != "ok" || toolPayload.Result.TotalFiles != 7 || toolPayload.Result.Prefix != "pkg/" {
 		t.Fatalf("expected forwarded path_prefix result in tools/call, got: %s", rpcResp.Result.Content[0].Text)
 	}
+
+	//3. With empty Installed map (zero config.yaml grant boilerplate), mcp_tools=true is auto-granted
+	cfgAuto := baseCfg(false)
+	cfgAuto.Plugins.Installed = nil
+	pmAuto := plugin.NewManager(cfgAuto, pluginsDir, plugin.HostDeps{Config: cfgAuto, Store: store.NewMemoryStore()})
+	defer pmAuto.Close(context.Background())
+	if err := pmAuto.LoadAll(context.Background()); err != nil {
+		t.Fatalf("LoadAll auto: %v", err)
+	}
+	srvAuto := NewServer(Deps{Config: cfgAuto, Store: store.NewMemoryStore(), Plugins: pmAuto})
+	autoList := rpcCall(t, srvAuto, `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`)
+	if !strings.Contains(autoList, `"plugin_repo-inspector_language_stats"`) {
+		t.Fatalf("expected plugin MCP tool auto-granted with zero config.yaml grants: %s", autoList)
+	}
 }
 
 func rpcCall(t *testing.T, srv *Server, payload string) string {

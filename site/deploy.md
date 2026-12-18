@@ -254,16 +254,16 @@ ingress:
 #   enabled: true
 #   size: 5Gi
 
-# Optional: fetch WebAssembly plugins at pod startup via initContainer
+# Optional: fetch WebAssembly plugins at pod startup via initContainer (read-only caps auto-granted; add http_egress/config inline)
 # plugins:
 #   enabled: true
 #   installed:
-#     sbom:
-#       version: "v1.0.0"
-#       url: "https://github.com/org/deploystackr-plugin-sbom/releases/download/{{ .version }}/sbom.wasm"
+#     repo-inspector:
+#       version: "v0.1.0"
+#       url: "https://github.com/eliotstocker/deploystackr-plugin-example/releases/download/{{ .version }}/repo-inspector.wasm"
 ```
 
-See the [WebAssembly Plugins guide](plugins.html) for capability grants and `.deploystackr.yaml` plugin overrides.
+See the [WebAssembly Plugins guide](plugins.html) for capability overrides, `http_egress` allowlists, and `.deploystackr.yaml` per-service settings.
 
 Install or upgrade the release from GitHub Packages (GHCR):
 

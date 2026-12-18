@@ -231,14 +231,26 @@ plugins:
   enabled: false
   mountPath: /etc/deploystackr/plugins
   fetcherImage: curlimages/curl:8.11.1
+  # Host-wide resource defaults applied across plugins (max_memory_mb, timeout_seconds, max_concurrency)
+  defaults: {}
   # Map of plugins keyed by id so DeployStackr can target $.plugins.installed.<id>.version
+  # Read-only capabilities (git_read, upstream_read, mcp_tools) are auto-granted from the plugin manifest;
+  # outbound http_egress (and optional capability overrides or plugin config) can be set inline below.
   installed: {}
   # Example:
   # installed:
-  #   sbom:
+  #   repo-inspector:
+  #     version: "v0.1.0"
+  #     url: "https://github.com/eliotstocker/deploystackr-plugin-example/releases/download/{{ .version }}/repo-inspector.wasm"
+  #   cve-scanner:
   #     version: "v1.0.0"
   #     url: "https://github.com/org/deploystackr-plugin-sbom/releases/download/{{ .version }}/sbom.wasm"
   #     sha256: ""
+  #     capabilities:
+  #       http_egress:
+  #         allowed_hosts: ["api.osv.dev"]
+  #     config:
+  #       severity_threshold: "HIGH"
 
 persistence:
   # Optional PVC cache for bare Git clones (uses emptyDir and RollingUpdate when false)
